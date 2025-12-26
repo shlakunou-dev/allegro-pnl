@@ -1,4 +1,4 @@
-const CACHE_NAME = 'allegro-pnl-v1';
+const CACHE_NAME = 'allegro-pnl-v2';
 const urlsToCache = [
   './',
   './index.html',
