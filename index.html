@@ -1,0 +1,1917 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Allegro P&L Calculator</title>
+  
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#FF5A00">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Allegro P&L">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #f3f4f6; }
+    @media print {
+      .no-print { display: none !important; }
+      .print-break { page-break-before: always; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+const { useState, useMemo, useEffect, useCallback } = React;
+
+// === FORMAT HELPERS ===
+const formatPLN = (v) => {
+  if (v === undefined || v === null || isNaN(v) || !isFinite(v)) return '—';
+  return new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN' }).format(v);
+};
+
+const formatDate = (dateStr) => {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+// === NUMBER INPUT (fixed backspace + comma support) ===
+const NumberInput = ({ value, onChange, defaultValue = 0, className = "w-full p-2 border rounded-lg", ...props }) => {
+  const [local, setLocal] = React.useState(String(value));
+  React.useEffect(() => { setLocal(String(value)); }, [value]);
+  const handleChange = (e) => {
+    const inputValue = e.target.value;
+    setLocal(inputValue);
+    const normalized = inputValue.replace(',', '.'); // Support comma as decimal separator
+    const num = parseFloat(normalized);
+    if (!isNaN(num)) onChange(num);
+  };
+  const handleBlur = () => {
+    const normalized = local.replace(',', '.');
+    if (local === '' || isNaN(parseFloat(normalized))) {
+      setLocal(String(defaultValue));
+      onChange(defaultValue);
+    }
+  };
+  return <input type="text" inputMode="decimal" className={className} value={local} onChange={handleChange} onBlur={handleBlur} {...props} />;
+};
+
+// === COLLAPSIBLE SECTION (for P&L) ===
+const Section = ({ title, children, defaultOpen = true, total }) => {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+  return (
+    <div>
+      <div 
+        className="flex justify-between items-center cursor-pointer py-1 hover:bg-gray-50 rounded px-1"
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <span className="font-medium text-gray-700 flex items-center gap-2">
+          <span className="text-gray-400 text-sm">{isOpen ? '▼' : '▶'}</span>
+          {title}
+        </span>
+        {total !== undefined && (
+          <span className={`font-semibold ${total >= 0 ? 'text-gray-700' : 'text-red-600'}`}>
+            {formatPLN(total)}
+          </span>
+        )}
+      </div>
+      {isOpen && <div className="ml-5 mt-1 space-y-1">{children}</div>}
+    </div>
+  );
+};
+
+// === COLLAPSIBLE BLOCK (for input sections) ===
+const CollapsibleBlock = ({ title, icon, children, defaultOpen = false, defaultCollapsed = false, globalToggle = null }) => {
+  // defaultCollapsed имеет приоритет для обратной совместимости
+  const initialState = defaultCollapsed ? false : defaultOpen;
+  const [isOpen, setIsOpen] = useState(initialState);
+  const [lastGlobalToggle, setLastGlobalToggle] = useState(null);
+  
+  // Если globalToggle изменился, применяем его
+  React.useEffect(() => {
+    if (globalToggle !== null && globalToggle !== lastGlobalToggle) {
+      setIsOpen(!globalToggle); // globalToggle=true means collapsed, so isOpen=false
+      setLastGlobalToggle(globalToggle);
+    }
+  }, [globalToggle, lastGlobalToggle]);
+  
+  return (
+    <div className={`bg-white rounded-xl ${isOpen ? 'border border-gray-400' : ''}`}>
+      <div 
+        className={`flex items-center justify-between p-4 cursor-pointer rounded-t-xl bg-gray-200 ${isOpen ? 'border-b border-gray-300' : 'rounded-b-xl border border-gray-400'} hover:bg-gray-300`}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <h2 className="font-semibold text-gray-800">{icon} {title}</h2>
+        <span className="text-gray-400">{isOpen ? '▼' : '▶'}</span>
+      </div>
+      {isOpen && <div className="px-4 pb-4 pt-3">{children}</div>}
+    </div>
+  );
+};
+
+// === ROW COMPONENT ===
+const Row = ({ label, value, sub = false, bold = false, negative = false }) => (
+  <div className={`flex justify-between py-0.5 ${sub ? 'text-sm' : ''} ${bold ? 'font-semibold' : ''}`}>
+    <span className={sub ? 'text-gray-500 pl-2' : 'text-gray-600'}>{label}</span>
+    <span className={negative ? 'text-red-600' : (bold ? 'text-gray-800' : 'text-gray-700')}>
+      {negative && value > 0 ? '−' : ''}{formatPLN(Math.abs(value))}
+    </span>
+  </div>
+);
+
+// === DIVIDER ===
+const Divider = ({ label, value, type = 'normal' }) => (
+  <div className={`flex justify-between py-2 my-1 border-t-2 ${
+    type === 'final' ? 'border-indigo-300 bg-gradient-to-r from-green-50 to-blue-50 px-2 rounded' : 
+    type === 'subtotal' ? 'border-gray-300' : 'border-gray-200'
+  }`}>
+    <span className={`font-bold ${type === 'final' ? 'text-indigo-800' : 'text-gray-700'}`}>{label}</span>
+    <span className={`font-bold text-lg ${value >= 0 ? (type === 'final' ? 'text-green-600' : 'text-gray-800') : 'text-red-600'}`}>
+      {formatPLN(value)}
+    </span>
+  </div>
+);
+
+// === TOOLTIP ===
+const Tooltip = ({ text, children }) => {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative inline-block">
+      <div onMouseEnter={() => setShow(true)} onMouseLeave={() => setShow(false)} className="cursor-help">
+        {children}
+        <span className="ml-1 text-gray-400 text-sm">ⓘ</span>
+      </div>
+      {show && (
+        <div className="absolute z-50 w-72 p-3 bg-gray-900 text-white text-sm rounded-lg shadow-xl -top-2 left-full ml-2">
+          {text}
+          <div className="absolute w-2 h-2 bg-gray-900 transform rotate-45 -left-1 top-4"></div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// === MAIN COMPONENT ===
+const AllegroCalculator = () => {
+  
+  // === LOCAL STORAGE ===
+  const saveToStorage = useCallback((key, value) => {
+    try { 
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem(`allegro_calc_${key}`, JSON.stringify(value)); 
+      }
+    } catch (e) {}
+  }, []);
+  
+  const loadFromStorage = useCallback((key, defaultValue) => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const saved = localStorage.getItem(`allegro_calc_${key}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && typeof parsed === 'object') {
+            return { ...defaultValue, ...parsed };
+          }
+        }
+      }
+      return defaultValue;
+    } catch (e) { return defaultValue; }
+  }, []);
+
+  // === UI STATE ===
+  const [allCollapsed, setAllCollapsed] = useState(true); // true = all collapsed by default
+
+  // === EXCHANGE RATES ===
+  const [exchangeRates, setExchangeRates] = useState({
+    EUR: 4.30, USD: 4.05, CNY: 0.56, PLN: 1,
+    lastUpdate: null, loading: true, error: null, source: null, manualMode: false
+  });
+
+  const fetchExchangeRates = async () => {
+    setExchangeRates(prev => ({ ...prev, loading: true, error: null }));
+    
+    const apis = [
+      {
+        name: 'NBP',
+        url: 'https://api.nbp.pl/api/exchangerates/tables/A/?format=json',
+        parse: (data) => ({
+          EUR: data[0].rates.find(r => r.code === 'EUR')?.mid,
+          USD: data[0].rates.find(r => r.code === 'USD')?.mid,
+          CNY: data[0].rates.find(r => r.code === 'CNY')?.mid,
+          date: data[0].effectiveDate
+        })
+      },
+      {
+        name: 'Frankfurter',
+        url: 'https://api.frankfurter.app/latest?base=PLN&symbols=EUR,USD,CNY',
+        parse: (data) => ({
+          EUR: data.rates.EUR ? 1 / data.rates.EUR : null,
+          USD: data.rates.USD ? 1 / data.rates.USD : null,
+          CNY: data.rates.CNY ? 1 / data.rates.CNY : null,
+          date: data.date
+        })
+      },
+      {
+        name: 'ExchangeRate-API',
+        url: 'https://open.er-api.com/v6/latest/PLN',
+        parse: (data) => ({
+          EUR: data.rates?.EUR ? 1 / data.rates.EUR : null,
+          USD: data.rates?.USD ? 1 / data.rates.USD : null,
+          CNY: data.rates?.CNY ? 1 / data.rates.CNY : null,
+          date: new Date().toISOString().split('T')[0]
+        })
+      },
+      {
+        name: 'Currency-API',
+        url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/pln.json',
+        parse: (data) => ({
+          EUR: data.pln?.eur ? 1 / data.pln.eur : null,
+          USD: data.pln?.usd ? 1 / data.pln.usd : null,
+          CNY: data.pln?.cny ? 1 / data.pln.cny : null,
+          date: data.date
+        })
+      }
+    ];
+
+    for (const api of apis) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const response = await fetch(api.url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (!response.ok) continue;
+        const data = await response.json();
+        const parsed = api.parse(data);
+        if (parsed.EUR && parsed.USD) {
+          setExchangeRates({
+            EUR: parsed.EUR, USD: parsed.USD, CNY: parsed.CNY || 0.56, PLN: 1,
+            lastUpdate: parsed.date, loading: false, error: null, source: api.name, manualMode: false
+          });
+          return;
+        }
+      } catch (err) { continue; }
+    }
+    
+    setExchangeRates(prev => ({
+      ...prev, loading: false, error: 'Не удалось загрузить. Введите вручную ✏️', source: 'вручную', manualMode: true
+    }));
+  };
+
+  useEffect(() => { fetchExchangeRates(); }, []);
+
+  const updateManualRate = (currency, value) => {
+    const rate = parseFloat(value);
+    if (!isNaN(rate) && rate > 0) {
+      setExchangeRates(prev => ({ ...prev, [currency]: rate, manualMode: true, source: 'вручную' }));
+    }
+  };
+
+  // === BUSINESS SETTINGS ===
+  const [business, setBusiness] = useState(() => loadFromStorage('business', {
+    importRegion: 'nonEU',
+    currency: 'EUR',
+    isVatPayer: true,
+    businessForm: 'JDG',
+    taxRegime: 'ryczalt',
+    citRate: '9',
+    zusType: 'maly',
+    ytdIncome: 0,
+    useKwotaWolna: true,
+    skalaRateOverride: null,
+    ryczaltRevenueThreshold: '60k', // '60k', '300k', '300k+'
+  }));
+
+  useEffect(() => { saveToStorage('business', business); }, [business, saveToStorage]);
+
+  // === PURCHASE ===
+  const [purchase, setPurchase] = useState(() => loadFromStorage('purchase', {
+    batchSize: 100,
+    length: 20, width: 15, height: 10,
+    weight: 0.5,
+    hsCode: '9503',
+    unitPrice: 10,
+    priceWithVat: false,
+    brokerFee: 150,
+    batchDelivery: 500,
+    deliveryCurrency: 'EUR',
+  }));
+
+  useEffect(() => { saveToStorage('purchase', purchase); }, [purchase, saveToStorage]);
+
+  // === ALLEGRO ===
+  const [allegro, setAllegro] = useState(() => loadFromStorage('allegro', {
+    category: 'zabawki',
+    deliveryMethod: 'paczkomat',
+    useAllegroSmart: true,
+    allegroSubscription: 'none',
+  }));
+
+  useEffect(() => { saveToStorage('allegro', allegro); }, [allegro, saveToStorage]);
+
+  // === COSTS ===
+  const [costs, setCosts] = useState(() => loadFromStorage('costs', {
+    packaging: 2,
+    packagingWithVat: true,
+    storage: 0,
+    storageWithVat: true,
+    returnRate: 5,
+    fulfillment: 0,
+    fulfillmentWithVat: true,
+    advertisingType: 'fixed',
+    advertisingFixed: 0,
+    advertisingPercent: 0,
+    advertisingWithVat: true,
+    fixedMonthly: 0,
+    fixedWithVat: false,
+  }));
+
+  useEffect(() => { saveToStorage('costs', costs); }, [costs, saveToStorage]);
+
+  // === EMPLOYEES (NEW!) ===
+  const [employees, setEmployees] = useState(() => loadFromStorage('employees', {
+    count: 0,
+    avgSalaryBrutto: 5000,
+    ownerOnPayroll: false,      // Владелец на зарплате (для Sp. z o.o.)
+    ownerSalaryBrutto: 6000,
+  }));
+
+  useEffect(() => { saveToStorage('employees', employees); }, [employees, saveToStorage]);
+
+  // === SALES ===
+  const [sales, setSales] = useState(() => loadFromStorage('sales', {
+    salePrice: 80,
+    monthlySales: 100,
+  }));
+
+  useEffect(() => { saveToStorage('sales', sales); }, [sales, saveToStorage]);
+
+  // === REFERENCE DATA ===
+  const customsDuties = {
+    '9503': { name: 'Zabawki (Игрушки)', rate: 0 },
+    '9504': { name: 'Gry (Игры)', rate: 0 },
+    '6402': { name: 'Obuwie (Обувь)', rate: 17 },
+    '6110': { name: 'Odzież dziana', rate: 12 },
+    '6204': { name: 'Odzież damska', rate: 12 },
+    '8471': { name: 'Komputery', rate: 0 },
+    '8517': { name: 'Telefony', rate: 0 },
+    '4202': { name: 'Torby (Сумки)', rate: 9.7 },
+  };
+
+  // Prowizje Allegro (grudzień 2025) - stawki netto
+  // Od 3 marca 2025 uproszczono system: tylko prowizja od sprzedaży
+  const allegroCommissions = {
+    'zabawki': { name: 'Zabawki', rate: 11.5, max: null },
+    'zabawki_lego': { name: 'LEGO', rate: 5, max: null },
+    'zabawki_klocki': { name: 'Klocki', rate: 8, max: null },
+    'zabawki_lalki': { name: 'Lalki i akcesoria', rate: 9, max: null },
+    'elektronika': { name: 'Elektronika', rate: 8, max: 250 },
+    'elektronika_laptopy': { name: 'Laptopy/Komputery', rate: 2.5, max: null },
+    'elektronika_telefony': { name: 'Smartfony', rate: 4.5, max: null },
+    'odziez': { name: 'Odzież', rate: 12, max: null },
+    'dom_ogrod': { name: 'Dom i Ogród', rate: 9, max: 250 },
+    'sport': { name: 'Sport', rate: 10, max: 250 },
+    'supermarket': { name: 'Supermarket', rate: 10.5, max: null },
+    'supermarket_karmy': { name: 'Karmy dla zwierząt', rate: 6, max: null },
+    'zdrowie': { name: 'Zdrowie', rate: 10.5, max: null },
+    'zdrowie_leki': { name: 'Leki bez recepty', rate: 1, max: null },
+    'motoryzacja': { name: 'Motoryzacja', rate: 7, max: 50 },
+    'inne': { name: 'Inne/Pozostałe', rate: 17, max: null },
+  };
+
+  // Allegro Smart! dopłaty dla sprzedawców (od marca 2025)
+  // Zależne od wartości zamówienia i metody dostawy
+  const getSmartPrice = useCallback((salePrice, deliveryMethod) => {
+    const tiers = {
+      paczkomat: [
+        { maxPrice: Infinity, cost: 3.99 }, // Flat rate 2025
+      ],
+      one_box: [
+        { maxPrice: Infinity, cost: 0.99 },
+      ],
+      one_punkt: [
+        { maxPrice: Infinity, cost: 2.49 },
+      ],
+      minikurier: [
+        { maxPrice: Infinity, cost: 9.99 }, // Flat rate 2025
+      ],
+      kurier: [
+        { maxPrice: Infinity, cost: 9.99 }, // Flat rate 2025
+      ],
+      kurier_dpd: [
+        { maxPrice: Infinity, cost: 11.49 }, // Flat rate 2025
+      ],
+    };
+    const methodTiers = tiers[deliveryMethod] || tiers.paczkomat;
+    const tier = methodTiers.find(t => salePrice <= t.maxPrice);
+    return tier ? tier.cost : methodTiers[methodTiers.length - 1].cost;
+  }, []);
+
+  // Koszty dostawy poza Smart! (brutto, listopad 2025)
+  const deliveryCosts = {
+    paczkomat: { name: 'Paczkomat InPost', cost: 10.95, maxWeight: 25 },
+    minikurier: { name: 'MiniKurier24', cost: 12.99, maxWeight: 10 },
+    kurier: { name: 'Kurier InPost', cost: 14.99, maxWeight: 30 },
+    kurier_dpd: { name: 'Kurier DPD/UPS', cost: 15.99, maxWeight: 30 },
+  };
+
+  // ZUS 2025 (aktualne stawki)
+  // Zdrowotna zależy od formy opodatkowania:
+  // - Skala: 9% od dochodu (min 314.96 zł od 02.2025)
+  // - Liniowy: 4.9% od dochodu (min 314.96 zł)
+  // - Ryczałt: zryczałtowana kwota zależna od przychodu rocznego
+  // Od lutego 2025: baza = 75% minimalnej płacy (4666 × 0.75 = 3499.50), składka = 9% × 3499.50 = 314.96
+  const MIN_HEALTH = 314.96; // 9% × 75% × 4666 zł (luty 2025 - styczeń 2026)
+  
+  // Składki społeczne (bez zdrowotnej) - 2025
+  const zusSocialRates = {
+    ulga: { name: 'Ulga na start (1-6 мес)', social: 0 },              // tylko zdrowotna
+    preferencyjny: { name: 'Preferencyjny (7-30 мес)', social: 442.90 }, // 30% × 4666 × 31.76%
+    maly: { name: 'Mały ZUS Plus (do 36 mies)', social: 600 },          // 442.90 - 1773.96, усреднённо
+    duzy: { name: 'Duży ZUS (с 31 мес)', social: 1773.96 },             // pełny ZUS 2025
+  };
+  
+  // Składka zdrowotna dla Ryczałt (od rocznego przychodu)
+  const ryczaltHealthRates = {
+    '60k': 461.66,    // przychód do 60 000 zł
+    '300k': 769.43,   // przychód 60 000 - 300 000 zł
+    '300k+': 1384.97, // przychód powyżej 300 000 zł
+  };
+
+  // Abonamenty Allegro (od marca 2025 nie ma opłaty transakcyjnej 1zł)
+  const subscriptionCosts = {
+    none: { name: 'Bez abonamentu', monthly: 0 },
+    podstawowy: { name: 'Podstawowy (49zł)', monthly: 49 },
+    profesjonalny: { name: 'Profesjonalny (199zł)', monthly: 199 },
+  };
+
+  // === PARCEL SIZE ===
+  const suggestedParcelSize = useMemo(() => {
+    const dims = [purchase.length, purchase.width, purchase.height].sort((a, b) => a - b);
+    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 8) return 'A';
+    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 19) return 'B';
+    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 41) return 'C';
+    return 'OVERSIZE';
+  }, [purchase.length, purchase.width, purchase.height]);
+
+  // === EMPLOYEES CALCULATION ===
+  const employeesCost = useMemo(() => {
+    // ZUS работодателя ~20% (приближение)
+    // Реальная ставка ~19.5-22%: emerytalne 9.76% + rentowe 6.5% + wypadkowe 1.67% + FP 2.45% + FGŚP 0.1%
+    const ZUS_EMPLOYER_RATE = 0.20;
+    
+    let totalSalaries = employees.count * employees.avgSalaryBrutto;
+    let totalZus = totalSalaries * ZUS_EMPLOYER_RATE;
+    
+    // Владелец на зарплате (для Sp. z o.o.)
+    if (business.businessForm === 'SpZoo' && employees.ownerOnPayroll) {
+      totalSalaries += employees.ownerSalaryBrutto;
+      totalZus += employees.ownerSalaryBrutto * ZUS_EMPLOYER_RATE;
+    }
+    
+    return {
+      salaries: totalSalaries,
+      zusEmployer: totalZus,
+      total: totalSalaries + totalZus,
+      headcount: employees.count + (business.businessForm === 'SpZoo' && employees.ownerOnPayroll ? 1 : 0),
+    };
+  }, [employees, business.businessForm]);
+
+  // === MAIN CALCULATIONS ===
+  const calculations = useMemo(() => {
+    const purchaseRate = exchangeRates[business.currency] || 1;
+    const deliveryRate = exchangeRates[purchase.deliveryCurrency] || 1;
+    const isNonEU = business.importRegion.startsWith('nonEU');
+    
+    // === ЗАКУПКА ===
+    let purchaseNetto, inputVatAmount;
+    if (isNonEU) {
+      // Non-EU: цена всегда netto (без VAT)
+      purchaseNetto = purchase.unitPrice;
+      inputVatAmount = 0;
+    } else {
+      // EU/PL: зависит от чекбокса
+      if (purchase.priceWithVat) {
+        // Цена brutto → вычисляем netto
+        purchaseNetto = purchase.unitPrice / 1.23;
+        inputVatAmount = purchase.unitPrice - purchaseNetto;
+      } else {
+        // Цена netto
+        purchaseNetto = purchase.unitPrice;
+        inputVatAmount = purchaseNetto * 0.23;
+      }
+    }
+    
+    const purchaseNettoPLN = purchaseNetto * purchaseRate;
+    const inputVatPLN = inputVatAmount * purchaseRate;
+    
+    // === ДОСТАВКА ПАРТИИ ===
+    const batchDeliveryPLN = purchase.batchDelivery * deliveryRate;
+    const deliveryPerUnit = batchDeliveryPLN / purchase.batchSize;
+    
+    // === ТАМОЖНЯ ===
+    const cifValue = purchaseNettoPLN + deliveryPerUnit;
+    const dutyRate = isNonEU ? (customsDuties[purchase.hsCode]?.rate || 0) / 100 : 0;
+    const dutyAmount = cifValue * dutyRate;
+    const importVatBase = cifValue + dutyAmount;
+    const importVatAmount = isNonEU ? importVatBase * 0.23 : 0;
+    const brokerPerUnit = isNonEU ? purchase.brokerFee / purchase.batchSize : 0;
+    
+    // === СЕБЕСТОИМОСТЬ ===
+    const effectiveImportVat = business.isVatPayer ? 0 : importVatAmount;
+    const effectiveInputVat = business.isVatPayer ? 0 : inputVatPLN;
+    
+    const costPurchase = purchaseNettoPLN + effectiveInputVat;
+    const costLogistics = deliveryPerUnit + brokerPerUnit;
+    const costDuty = dutyAmount + effectiveImportVat;
+    const costPackaging = costs.packaging + costs.storage + costs.fulfillment;
+    const costPerUnit = costPurchase + costLogistics + costDuty + costPackaging;
+    
+    // === ПРОДАЖА ===
+    const salePriceBrutto = sales.salePrice;
+    const outputVat = business.isVatPayer ? salePriceBrutto * 23 / 123 : 0;
+    const salePriceNetto = salePriceBrutto - outputVat;
+    
+    // === ALLEGRO ===
+    const commission = allegroCommissions[allegro.category] || allegroCommissions['inne'];
+    let allegroFeeNetto = Math.max(salePriceBrutto * (commission.rate / 100), 0.25);
+    if (commission.max && allegroFeeNetto > commission.max) allegroFeeNetto = commission.max;
+    const allegroFeeVat = allegroFeeNetto * 0.23;
+    const allegroFeeEffective = business.isVatPayer ? allegroFeeNetto : (allegroFeeNetto + allegroFeeVat);
+    
+    // === ALLEGRO PAY (от марта 2025 — бесплатно для продавцов) ===
+    const allegroPayFeeNetto = 0;
+    const allegroPayFeeVat = 0;
+    const allegroPayFeeEffective = 0;
+    
+    // === АБОНЕМЕНТ (от марта 2025 — нет opłaty transakcyjnej 1zł) ===
+    const subscription = subscriptionCosts[allegro.allegroSubscription];
+    const subscriptionPerUnit = subscription.monthly / sales.monthlySales;
+    const allegroTotal = allegroFeeEffective + subscriptionPerUnit;
+    
+    // === ДОСТАВКА ПОКУПАТЕЛЮ ===
+    const deliveryCostNetto = allegro.useAllegroSmart 
+      ? getSmartPrice(salePriceBrutto, allegro.deliveryMethod)
+      : deliveryCosts[allegro.deliveryMethod].cost;
+    const deliveryCostVat = deliveryCostNetto * 0.23;
+    const deliveryCostEffective = business.isVatPayer ? deliveryCostNetto : (deliveryCostNetto + deliveryCostVat);
+    
+    // === РЕКЛАМА ===
+    const advertisingCost = costs.advertisingType === 'fixed' 
+      ? costs.advertisingFixed 
+      : salePriceNetto * (costs.advertisingPercent / 100);
+    
+    // === ВОЗВРАТЫ ===
+    const returnCost = (costPerUnit + deliveryCostEffective * 2) * (costs.returnRate / 100);
+    const logisticsToCustomer = deliveryCostEffective + returnCost;
+    
+    // === ПРИБЫЛЬ ОПЕРАЦИОННАЯ (юнит, без фикс. расходов) ===
+    const profitOperational = salePriceNetto - costPerUnit - allegroTotal - logisticsToCustomer - advertisingCost;
+    
+    // === ZUS ВЛАДЕЛЬЦА (только JDG) ===
+    // Składka społeczna (фиксированная в зависимости от типа ZUS)
+    // Migrate old 'pelny' to 'duzy'
+    const zusType = business.zusType === 'pelny' ? 'duzy' : business.zusType;
+    const zusSocial = business.businessForm === 'JDG' ? (zusSocialRates[zusType]?.social || 0) : 0;
+    
+    // Składka zdrowotna (зависит от формы налогообложения и дохода)
+    // Сначала считаем предварительную прибыль до ZUS для расчёта zdrowotnej
+    const monthlyProfitPreZus = profitOperational * sales.monthlySales - employeesCost.total - costs.fixedMonthly - zusSocial;
+    
+    let zusHealth = 0;
+    if (business.businessForm === 'JDG') {
+      if (business.taxRegime === 'ryczalt') {
+        // Ryczałt: фиксированные ставки по порогам годового przychodu
+        zusHealth = ryczaltHealthRates[business.ryczaltRevenueThreshold] || 461.66;
+      } else if (business.taxRegime === 'liniowy') {
+        // Liniowy: 4.9% od dochodu, min 314.96 zł
+        zusHealth = Math.max(Math.max(0, monthlyProfitPreZus) * 0.049, MIN_HEALTH);
+      } else {
+        // Skala: 9% od dochodu, min 314.96 zł
+        zusHealth = Math.max(Math.max(0, monthlyProfitPreZus) * 0.09, MIN_HEALTH);
+      }
+    }
+    
+    const zusOwnerTotal = zusSocial + zusHealth;
+    
+    // === ФИКСИРОВАННЫЕ РАСХОДЫ (МЕСЯЦ) ===
+    const fixedZusOwner = business.businessForm === 'JDG' ? zusOwnerTotal : 0;
+    const fixedEmployees = employeesCost.total;
+    const fixedOther = costs.fixedMonthly;
+    const fixedTotal = fixedZusOwner + fixedEmployees + fixedOther;
+    const fixedPerUnit = fixedTotal / sales.monthlySales;
+    
+    // === ПРИБЫЛЬ ДО НАЛОГОВ ===
+    const profitBeforeTax = profitOperational - fixedPerUnit;
+    const monthlyProfitBeforeTax = profitBeforeTax * sales.monthlySales;
+    
+    // === НАЛОГ ===
+    // Лимит вычета zdrowotna для Liniowy: 12 900 zł/год = 1075 zł/месяц
+    const HEALTH_DEDUCTION_LIMIT_MONTHLY = 1075;
+    
+    let incomeTax = 0;
+    let taxDescription = '';
+    let effectiveTaxRate = 0;
+    
+    if (business.businessForm === 'JDG') {
+      // zusHealth уже вычтена из profitBeforeTax через fixedZusOwner
+      // Для корректировки базы нужно знать zusHealth per unit
+      const zusHealthPerUnit = zusHealth / sales.monthlySales;
+      
+      switch (business.taxRegime) {
+        case 'ryczalt': {
+          // Ryczałt 3% od przychodu (nie od dochodu!)
+          // Dla VAT-owców: przychód netto, dla nie-VAT-owców: przychód brutto
+          // Można odliczyć: społeczne + 50% zdrowotnej
+          const przychodRyczalt = business.isVatPayer ? salePriceNetto : salePriceBrutto;
+          const monthlyPrzychod = przychodRyczalt * sales.monthlySales;
+          const deductionRyczalt = zusSocial + (zusHealth * 0.5); // społeczne + 50% zdrowotnej
+          const baseRyczalt = Math.max(0, monthlyPrzychod - deductionRyczalt);
+          incomeTax = (baseRyczalt * 0.03) / sales.monthlySales; // per unit
+          taxDescription = 'Ryczałt 3%';
+          effectiveTaxRate = 3;
+          break;
+        }
+        case 'liniowy': {
+          // Liniowy 19% od dochodu
+          // Można odliczyć: społeczne + zdrowotną (do limitu 1075 zł/mies)
+          // profitBeforeTax już zawiera odliczenie całej zdrowotnej
+          // Korygujemy: dodajemy z powrotem nieodliczalną część (excessHealth)
+          const healthDeductible = Math.min(zusHealth, HEALTH_DEDUCTION_LIMIT_MONTHLY);
+          const excessHealth = zusHealth - healthDeductible; // ta część NIE jest odliczalna
+          const taxBaseAdjustment = excessHealth / sales.monthlySales; // per unit
+          const adjustedProfitBeforeTax = profitBeforeTax + taxBaseAdjustment; // ПЛЮС: возвращаем неотчисляемую часть
+          incomeTax = Math.max(0, adjustedProfitBeforeTax * 0.19);
+          taxDescription = 'Liniowy 19%';
+          effectiveTaxRate = 19;
+          break;
+        }
+        case 'skala': {
+          // Skala: NIE można odliczyć zdrowotnej od dochodu (Polski Ład)
+          // profitBeforeTax już zawiera odliczenie zdrowotnej - korygujemy
+          // Dodajemy całą zdrowotną z powrotem do bazy
+          const skalaTaxBase = profitBeforeTax + zusHealthPerUnit;
+          const monthlySkalaBase = skalaTaxBase * sales.monthlySales;
+          
+          // Расчёт Skala с учётом kwota wolna и прогрессии
+          const KWOTA_WOLNA = 30000;
+          const THRESHOLD = 120000;
+          const yearlyProfit = monthlySkalaBase * 12;
+          
+          // Расчёт эффективной ставки на основе годового прогноза
+          let yearlyTax = 0;
+          if (yearlyProfit <= KWOTA_WOLNA) {
+            yearlyTax = 0;
+            effectiveTaxRate = 0;
+            taxDescription = 'Skala 0%';
+          } else if (yearlyProfit <= THRESHOLD) {
+            yearlyTax = (yearlyProfit - KWOTA_WOLNA) * 0.12;
+            effectiveTaxRate = yearlyProfit > 0 ? (yearlyTax / yearlyProfit) * 100 : 0;
+            taxDescription = `Skala ~${effectiveTaxRate.toFixed(0)}%`;
+          } else {
+            yearlyTax = (THRESHOLD - KWOTA_WOLNA) * 0.12 + (yearlyProfit - THRESHOLD) * 0.32;
+            effectiveTaxRate = yearlyProfit > 0 ? (yearlyTax / yearlyProfit) * 100 : 0;
+            taxDescription = `Skala ~${effectiveTaxRate.toFixed(0)}%`;
+          }
+          
+          // Применяем эффективную ставку к скорректированной базе
+          incomeTax = Math.max(0, skalaTaxBase * (effectiveTaxRate / 100));
+          break;
+        }
+        default: break;
+      }
+    } else {
+      const citRate = parseInt(business.citRate) / 100;
+      incomeTax = Math.max(0, profitBeforeTax * citRate);
+      taxDescription = `CIT ${business.citRate}%`;
+      effectiveTaxRate = parseInt(business.citRate);
+    }
+    
+    // === ПОСЛЕ НАЛОГОВ ===
+    const profitAfterTax = profitBeforeTax - incomeTax;
+    
+    // === ДИВИДЕНДЫ ===
+    const dividendTax = business.businessForm === 'SpZoo' ? Math.max(0, profitAfterTax * 0.19) : 0;
+    
+    // === НА РУКИ ===
+    const profitNet = profitAfterTax - dividendTax;
+    
+    // === VAT ===
+    let vatToPay = 0;
+    if (business.isVatPayer) {
+      // VAT от расходов (если с VAT, то brutto, вычисляем VAT)
+      const packagingVat = (costs.packagingWithVat !== false && costs.packaging > 0) ? costs.packaging * 23 / 123 : 0;
+      const storageVat = (costs.storageWithVat !== false && costs.storage > 0) ? costs.storage * 23 / 123 : 0;
+      const fulfillmentVat = (costs.fulfillmentWithVat !== false && costs.fulfillment > 0) ? costs.fulfillment * 23 / 123 : 0;
+      // Реклама: для % от netto используем * 0.23, для fixed (brutto) используем * 23/123
+      const advertisingVatAmount = (costs.advertisingWithVat !== false && advertisingCost > 0) 
+        ? (costs.advertisingType === 'percent' ? advertisingCost * 0.23 : advertisingCost * 23 / 123) 
+        : 0;
+      const fixedVat = (costs.fixedWithVat === true && costs.fixedMonthly > 0) ? (costs.fixedMonthly / sales.monthlySales) * 23 / 123 : 0;
+      
+      const costsVat = packagingVat + storageVat + fulfillmentVat + advertisingVatAmount + fixedVat;
+      
+      const vatInput = isNonEU 
+        ? importVatAmount + allegroFeeVat + allegroPayFeeVat + deliveryCostVat + costsVat
+        : inputVatPLN + allegroFeeVat + allegroPayFeeVat + deliveryCostVat + costsVat;
+      vatToPay = outputVat - vatInput;
+    }
+    
+    // === KPI ===
+    const marginPercent = salePriceNetto > 0 ? (profitNet / salePriceNetto * 100) : 0;
+    const markup = costPerUnit > 0 ? ((salePriceNetto - costPerUnit) / costPerUnit * 100) : 0;
+    const roi = costPerUnit > 0 ? (profitNet / costPerUnit * 100) : 0;
+    
+    // === БЕЗУБЫТОЧНОСТЬ (исправленная) ===
+    let breakEvenUnits;
+    if (business.taxRegime === 'ryczalt' && business.businessForm === 'JDG') {
+      // Ryczałt: база = brutto для nie-vatowca, netto для vatowca
+      const ryczaltBase = business.isVatPayer ? salePriceNetto : salePriceBrutto;
+      const marginAfterRyczalt = profitOperational - (ryczaltBase * 0.03);
+      breakEvenUnits = marginAfterRyczalt > 0 ? Math.ceil(fixedTotal / marginAfterRyczalt) : Infinity;
+    } else {
+      breakEvenUnits = profitOperational > 0 ? Math.ceil(fixedTotal / profitOperational) : Infinity;
+    }
+    
+    // === МЕСЯЧНЫЕ ИТОГИ ===
+    const monthly = {
+      revenueBrutto: salePriceBrutto * sales.monthlySales,
+      outputVat: outputVat * sales.monthlySales,
+      revenueNetto: salePriceNetto * sales.monthlySales,
+      
+      costPurchase: costPurchase * sales.monthlySales,
+      costLogistics: costLogistics * sales.monthlySales,
+      costDuty: costDuty * sales.monthlySales,
+      costPackaging: costPackaging * sales.monthlySales,
+      costTotal: costPerUnit * sales.monthlySales,
+      
+      allegroFee: allegroFeeEffective * sales.monthlySales,
+      subscriptionFee: subscription.monthly,
+      allegroTotal: allegroTotal * sales.monthlySales,
+      
+      deliveryCost: deliveryCostEffective * sales.monthlySales,
+      returnCost: returnCost * sales.monthlySales,
+      logisticsTotal: logisticsToCustomer * sales.monthlySales,
+      
+      advertisingCost: advertisingCost * sales.monthlySales,
+      
+      profitOperational: profitOperational * sales.monthlySales,
+      
+      fixedZusOwner,
+      zusSocial: business.businessForm === 'JDG' ? zusSocial : 0,
+      zusHealth: business.businessForm === 'JDG' ? zusHealth : 0,
+      fixedEmployees,
+      fixedOther,
+      fixedTotal,
+      
+      profitBeforeTax: monthlyProfitBeforeTax,
+      incomeTax: incomeTax * sales.monthlySales,
+      profitAfterTax: profitAfterTax * sales.monthlySales,
+      dividendTax: dividendTax * sales.monthlySales,
+      profitNet: profitNet * sales.monthlySales,
+      vatToPay: vatToPay * sales.monthlySales,
+    };
+    
+    return {
+      // Unit
+      purchaseNettoPLN, inputVatPLN, deliveryPerUnit, dutyAmount, importVatAmount, brokerPerUnit,
+      costPerUnit, costPurchase, costLogistics, costDuty, costPackaging,
+      salePriceBrutto, salePriceNetto, outputVat,
+      allegroFeeEffective, allegroFeeNetto,
+      subscriptionPerUnit, allegroTotal,
+      deliveryCostEffective, deliveryCostNetto, returnCost, logisticsToCustomer,
+      advertisingCost,
+      profitOperational,
+      zusOwnerTotal, zusSocial, zusHealth, fixedTotal, fixedPerUnit,
+      profitBeforeTax, incomeTax, taxDescription, effectiveTaxRate,
+      profitAfterTax, dividendTax, profitNet,
+      vatToPay,
+      marginPercent, markup, roi, breakEvenUnits,
+      monthly,
+      allegroFeePercent: commission.rate,
+      dutyRatePercent: dutyRate * 100,
+      isNonEU,
+    };
+  }, [business, purchase, allegro, sales, costs, employees, employeesCost, exchangeRates, getSmartPrice]);
+
+  // === TAX COMPARISON ===
+  const taxComparison = useMemo(() => {
+    const m = calculations.monthly;
+    const fixedBase = employeesCost.total + costs.fixedMonthly;
+    const monthlyProfitBase = m.profitOperational - fixedBase;
+    const yearlyProfit = monthlyProfitBase * 12;
+    // Для Ryczałt: brutto для nie-vatowca, netto для vatowca
+    const yearlyRevenue = business.isVatPayer ? m.revenueNetto * 12 : m.revenueBrutto * 12;
+    const monthlyRevenue = business.isVatPayer ? m.revenueNetto : m.revenueBrutto;
+    
+    // Składki społeczne - используем выбранный тип ZUS
+    const zusTypeSelected = business.zusType === 'pelny' ? 'duzy' : business.zusType;
+    const zusSocialSelected = zusSocialRates[zusTypeSelected]?.social || 0;
+    
+    // Лимит вычета zdrowotna для Liniowy: 12 900 zł/год = 1075 zł/месяц
+    const HEALTH_DEDUCTION_LIMIT = 1075;
+    
+    // Skala calculations with kwota wolna
+    const KWOTA_WOLNA = 30000;
+    const THRESHOLD = 120000;
+    
+    // Прибыль после składek społecznych для расчёта zdrowotnej
+    const profitAfterSocial = Math.max(0, monthlyProfitBase - zusSocialSelected);
+    
+    // === Składka zdrowotna для каждого режима ===
+    // Ryczałt: по порогам годового przychodu
+    let ryczaltHealth;
+    if (yearlyRevenue <= 60000) ryczaltHealth = 461.66;
+    else if (yearlyRevenue <= 300000) ryczaltHealth = 769.43;
+    else ryczaltHealth = 1384.97;
+    
+    // Liniowy: 4.9% от дохода, min 314.96
+    const liniowyHealth = Math.max(profitAfterSocial * 0.049, MIN_HEALTH);
+    
+    // Skala: 9% от дохода, min 314.96
+    const skalaHealth = Math.max(profitAfterSocial * 0.09, MIN_HEALTH);
+    
+    // === RYCZAŁT: вычет społeczne + 50% zdrowotnej ===
+    const ryczaltDeduction = zusSocialSelected + (ryczaltHealth * 0.5);
+    const ryczaltTaxBase = Math.max(0, monthlyRevenue - ryczaltDeduction);
+    const ryczaltTax = ryczaltTaxBase * 0.03;
+    
+    // === LINIOWY: вычет społeczne + zdrowotna (до лимита 1075 zł) ===
+    const liniowyHealthDeductible = Math.min(liniowyHealth, HEALTH_DEDUCTION_LIMIT);
+    const liniowyTaxBase = monthlyProfitBase - zusSocialSelected - liniowyHealthDeductible;
+    const liniowyTax = Math.max(0, liniowyTaxBase * 0.19);
+    
+    // === SKALA: вычет ТОЛЬКО społeczne, zdrowotna НЕ вычитается ===
+    const skalaTaxBase = monthlyProfitBase - zusSocialSelected; // БЕЗ zdrowotna
+    const yearlySkalaBase = skalaTaxBase * 12;
+    
+    // Skala налоговые расчёты
+    const skalaLowYearlyTax = 0;
+    
+    const skalaMidYearlyTax = yearlySkalaBase > KWOTA_WOLNA 
+      ? (Math.min(yearlySkalaBase, THRESHOLD) - KWOTA_WOLNA) * 0.12 
+      : 0;
+    const skalaMidEffectiveRate = yearlySkalaBase > 0 ? (skalaMidYearlyTax / yearlySkalaBase) * 100 : 0;
+    
+    const skalaHighYearlyTax = yearlySkalaBase > THRESHOLD
+      ? (THRESHOLD - KWOTA_WOLNA) * 0.12 + (yearlySkalaBase - THRESHOLD) * 0.32
+      : (yearlySkalaBase > KWOTA_WOLNA ? (yearlySkalaBase - KWOTA_WOLNA) * 0.12 : 0);
+    const skalaHighEffectiveRate = yearlySkalaBase > 0 ? (skalaHighYearlyTax / yearlySkalaBase) * 100 : 0;
+    
+    // Determine current Skala bracket
+    let currentSkalaBracket = 'low';
+    if (yearlySkalaBase > THRESHOLD) currentSkalaBracket = 'high';
+    else if (yearlySkalaBase > KWOTA_WOLNA) currentSkalaBracket = 'mid';
+    
+    const results = [
+      // JDG options
+      {
+        name: 'Ryczałt 3%',
+        description: `zdrow. ${ryczaltHealth.toFixed(0)} zł, odlicz. ${ryczaltDeduction.toFixed(0)} zł`,
+        group: 'JDG',
+        tax: ryczaltTax,
+        zus: zusSocialSelected + ryczaltHealth,
+        div: 0,
+      },
+      {
+        name: 'Liniowy 19%',
+        description: `zdrow. ${liniowyHealth.toFixed(0)} zł, odlicz. do ${HEALTH_DEDUCTION_LIMIT} zł`,
+        group: 'JDG',
+        tax: liniowyTax,
+        zus: zusSocialSelected + liniowyHealth,
+        div: 0,
+      },
+      {
+        name: 'Skala (до 30k)',
+        description: `0%, zdrow. ${skalaHealth.toFixed(0)} zł, brak odlicz.`,
+        group: 'JDG',
+        tax: skalaLowYearlyTax / 12,
+        zus: zusSocialSelected + skalaHealth,
+        div: 0,
+        isCurrentBracket: currentSkalaBracket === 'low',
+      },
+      {
+        name: 'Skala (30k–120k)',
+        description: `~${skalaMidEffectiveRate.toFixed(0)}%, zdrow. ${skalaHealth.toFixed(0)} zł`,
+        group: 'JDG',
+        tax: skalaMidYearlyTax / 12,
+        zus: zusSocialSelected + skalaHealth,
+        div: 0,
+        isCurrentBracket: currentSkalaBracket === 'mid',
+      },
+      {
+        name: 'Skala (выше 120k)',
+        description: `~${skalaHighEffectiveRate.toFixed(0)}%, zdrow. ${skalaHealth.toFixed(0)} zł`,
+        group: 'JDG',
+        tax: skalaHighYearlyTax / 12,
+        zus: zusSocialSelected + skalaHealth,
+        div: 0,
+        isCurrentBracket: currentSkalaBracket === 'high',
+      },
+      // Sp. z o.o. options
+      {
+        name: 'CIT 9% + div 19%',
+        description: 'до 2M EUR/год',
+        group: 'Sp. z o.o.',
+        tax: Math.max(0, monthlyProfitBase * 0.09),
+        zus: 0,
+        div: Math.max(0, monthlyProfitBase * 0.91 * 0.19),
+      },
+      {
+        name: 'CIT 19% + div 19%',
+        description: 'стандартная',
+        group: 'Sp. z o.o.',
+        tax: Math.max(0, monthlyProfitBase * 0.19),
+        zus: 0,
+        div: Math.max(0, monthlyProfitBase * 0.81 * 0.19),
+      },
+    ];
+    
+    return results.map(s => ({
+      ...s,
+      total: s.tax + s.zus + s.div,
+      net: m.profitOperational - s.tax - s.zus - s.div - fixedBase,
+    }));
+  }, [calculations, employeesCost, costs.fixedMonthly, business.zusType, business.isVatPayer]);
+
+  // === WARNINGS ===
+  const warnings = useMemo(() => {
+    const w = [];
+    const m = calculations.monthly;
+    
+    if (calculations.marginPercent < 10) {
+      w.push({ type: 'error', text: `Маржа ${calculations.marginPercent.toFixed(1)}% — критически низкая!` });
+    } else if (calculations.marginPercent < 15) {
+      w.push({ type: 'warning', text: `Маржа ${calculations.marginPercent.toFixed(1)}% — рискованно` });
+    }
+    
+    if (calculations.breakEvenUnits > sales.monthlySales) {
+      w.push({ type: 'error', text: `Безубыточность ${calculations.breakEvenUnits} шт > план ${sales.monthlySales}` });
+    } else if (calculations.breakEvenUnits > sales.monthlySales * 0.7) {
+      w.push({ type: 'warning', text: `Запас прочности мал: безуб. ${calculations.breakEvenUnits} из ${sales.monthlySales}` });
+    }
+    
+    if (allegro.deliveryMethod === 'paczkomat' && suggestedParcelSize === 'OVERSIZE') {
+      w.push({ type: 'error', text: 'Товар не влезет в пачкомат!' });
+    }
+    
+    if (!business.isVatPayer && m.revenueBrutto * 12 > 200000) {
+      w.push({ type: 'warning', text: 'Выручка > 200k/год — регистрация VAT' });
+    }
+    
+    if (employeesCost.total > 0 && m.profitOperational > 0) {
+      const fotPercent = (employeesCost.total / m.profitOperational) * 100;
+      if (fotPercent > 50) {
+        w.push({ type: 'warning', text: `ФОТ ${fotPercent.toFixed(0)}% от операц. прибыли` });
+      }
+    }
+    
+    if (employeesCost.headcount > 0 && m.revenueNetto > 0) {
+      const revenuePerHead = m.revenueNetto / employeesCost.headcount;
+      if (revenuePerHead < 15000) {
+        w.push({ type: 'warning', text: `Выручка ${formatPLN(revenuePerHead)}/сотр. — низкая` });
+      }
+    }
+    
+    return w;
+  }, [calculations, business, allegro, sales, suggestedParcelSize, employeesCost]);
+
+  // === EXPORT ===
+  const exportToExcel = () => {
+    const m = calculations.monthly;
+    const u = calculations;
+    
+    const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Allegro P&L Отчёт - ${new Date().toLocaleDateString('ru-RU')}</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; color: #333; }
+    .header { text-align: center; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 3px solid #4f46e5; }
+    .header h1 { color: #4f46e5; font-size: 24px; margin-bottom: 4px; }
+    .header .date { color: #666; font-size: 14px; }
+    .instruction { background: #dbeafe; border: 1px solid #93c5fd; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; }
+    .instruction p { color: #1e40af; font-size: 13px; margin: 0; }
+    .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+    .summary-card { padding: 16px; border-radius: 8px; text-align: center; }
+    .summary-card.green { background: #dcfce7; border: 1px solid #86efac; }
+    .summary-card.blue { background: #dbeafe; border: 1px solid #93c5fd; }
+    .summary-card.purple { background: #f3e8ff; border: 1px solid #d8b4fe; }
+    .summary-card.orange { background: #ffedd5; border: 1px solid #fdba74; }
+    .summary-card .label { font-size: 11px; text-transform: uppercase; font-weight: 600; margin-bottom: 4px; }
+    .summary-card.green .label { color: #166534; }
+    .summary-card.blue .label { color: #1e40af; }
+    .summary-card.purple .label { color: #7c3aed; }
+    .summary-card.orange .label { color: #c2410c; }
+    .summary-card .value { font-size: 20px; font-weight: 700; }
+    .summary-card.green .value { color: #16a34a; }
+    .summary-card.blue .value { color: #2563eb; }
+    .summary-card.purple .value { color: #7c3aed; }
+    .summary-card.orange .value { color: #ea580c; }
+    .section { margin-bottom: 24px; }
+    .section h2 { font-size: 14px; font-weight: 700; color: #374151; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 2px solid #e5e7eb; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 6px 8px; border-bottom: 1px solid #e5e7eb; }
+    td:first-child { color: #6b7280; }
+    td:last-child { text-align: right; font-weight: 500; }
+    tr.subtotal { background: #f9fafb; }
+    tr.subtotal td { font-weight: 600; color: #374151; }
+    tr.total { background: #dcfce7; }
+    tr.total td { font-weight: 700; color: #16a34a; padding: 10px 8px; }
+    tr.negative td:last-child { color: #dc2626; }
+    .params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 16px; font-size: 12px; }
+    .params div { padding: 4px 0; }
+    .params .label { color: #9ca3af; }
+    .params .value { color: #374151; font-weight: 500; }
+    .comparison { margin-top: 24px; }
+    .comparison table { font-size: 12px; }
+    .comparison th { text-align: left; padding: 8px; background: #f3f4f6; font-weight: 600; }
+    .comparison td { padding: 8px; }
+    .comparison .best { background: #dcfce7; }
+    .footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e5e7eb; text-align: center; color: #9ca3af; font-size: 11px; }
+    @media print { 
+      body { padding: 0; } 
+      .instruction { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>📊 ALLEGRO P&L ОТЧЁТ</h1>
+    <div class="date">${new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
+  </div>
+  
+  <div class="instruction">
+    <p>💡 <strong>Для сохранения в PDF:</strong> Нажмите Ctrl+P (или Cmd+P на Mac), выберите "Сохранить как PDF" и нажмите "Сохранить"</p>
+  </div>
+  
+  <div class="section">
+    <h2>⚙️ ПАРАМЕТРЫ РАСЧЁТА</h2>
+    <div class="params">
+      <div><span class="label">Форма бизнеса:</span> <span class="value">${business.businessForm === 'JDG' ? 'JDG (ИП)' : 'Sp. z o.o.'}</span></div>
+      <div><span class="label">Налогообложение:</span> <span class="value">${u.taxDescription}</span></div>
+      <div><span class="label">Плательщик VAT:</span> <span class="value">${business.isVatPayer ? 'Да' : 'Нет'}</span></div>
+      <div><span class="label">Регион импорта:</span> <span class="value">${business.importRegion}</span></div>
+      <div><span class="label">Валюта закупки:</span> <span class="value">${business.currency}</span></div>
+      <div><span class="label">Курс:</span> <span class="value">${exchangeRates[business.currency]?.toFixed(2)} PLN</span></div>
+      <div><span class="label">Категория Allegro:</span> <span class="value">${allegro.category}</span></div>
+      <div><span class="label">Комиссия:</span> <span class="value">${u.allegroFeePercent}%</span></div>
+      <div><span class="label">Доставка:</span> <span class="value">${allegro.deliveryMethod}${allegro.useAllegroSmart ? ' (Smart!)' : ''}</span></div>
+      <div><span class="label">Цена закупки:</span> <span class="value">${purchase.unitPrice} ${business.currency}</span></div>
+      <div><span class="label">Цена продажи:</span> <span class="value">${sales.salePrice} PLN brutto</span></div>
+      <div><span class="label">Продажи/мес:</span> <span class="value">${sales.monthlySales} шт</span></div>
+    </div>
+  </div>
+  
+  <div class="two-col">
+    <div class="section">
+      <h2>🧮 РАСЧЁТ НА 1 ШТУКУ</h2>
+      <table>
+        <tr><td>Цена продажи brutto</td><td>${formatPLN(u.salePriceBrutto)}</td></tr>
+        <tr><td>VAT исходящий (23%)</td><td>−${formatPLN(u.outputVat)}</td></tr>
+        <tr class="subtotal"><td>Цена netto</td><td>${formatPLN(u.salePriceNetto)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr><td>Закупка netto</td><td>${formatPLN(u.purchaseNettoPLN)}</td></tr>
+        <tr class="negative"><td>Доставка партии/ед.</td><td>−${formatPLN(u.deliveryPerUnit)}</td></tr>
+        ${u.isNonEU ? `<tr class="negative"><td>Пошлина ${u.dutyRatePercent}%</td><td>−${formatPLN(u.dutyAmount)}</td></tr>` : ''}
+        ${u.isNonEU ? `<tr class="negative"><td>Брокер</td><td>−${formatPLN(u.brokerPerUnit)}</td></tr>` : ''}
+        <tr class="negative"><td>Упаковка и др.</td><td>−${formatPLN(u.costPackaging)}</td></tr>
+        <tr class="subtotal"><td>Итого себестоимость</td><td>${formatPLN(u.costPerUnit)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Комиссия Allegro ${u.allegroFeePercent}%</td><td>−${formatPLN(u.allegroFeeEffective)}</td></tr>
+        <tr class="negative"><td>Абонемент/ед.</td><td>−${formatPLN(u.subscriptionPerUnit)}</td></tr>
+        <tr class="negative"><td>Доставка покупателю</td><td>−${formatPLN(u.deliveryCostEffective)}</td></tr>
+        <tr class="negative"><td>Возвраты ${costs.returnRate}%</td><td>−${formatPLN(u.returnCost)}</td></tr>
+        <tr class="negative"><td>Реклама</td><td>−${formatPLN(u.advertisingCost)}</td></tr>
+        <tr class="subtotal"><td>Прибыль операционная</td><td>${formatPLN(u.profitOperational)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Фикс. расходы/ед.</td><td>−${formatPLN(u.fixedPerUnit)}</td></tr>
+        <tr><td>До налогов</td><td>${formatPLN(u.profitBeforeTax)}</td></tr>
+        <tr class="negative"><td>${u.taxDescription}</td><td>−${formatPLN(u.incomeTax)}</td></tr>
+        ${u.dividendTax > 0 ? `<tr class="negative"><td>Дивиденды 19%</td><td>−${formatPLN(u.dividendTax)}</td></tr>` : ''}
+        <tr class="total"><td>💰 НА РУКИ</td><td>${formatPLN(u.profitNet)}</td></tr>
+      </table>
+    </div>
+    
+    <div class="section">
+      <h2>📈 P&L В МЕСЯЦ (${sales.monthlySales} шт)</h2>
+      <table>
+        <tr><td>Выручка brutto</td><td>${formatPLN(m.revenueBrutto)}</td></tr>
+        <tr class="subtotal"><td>Выручка netto</td><td>${formatPLN(m.revenueNetto)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Себестоимость товара</td><td>−${formatPLN(m.costTotal)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Комиссия Allegro</td><td>−${formatPLN(m.allegroFee)}</td></tr>
+        <tr class="negative"><td>Абонемент</td><td>−${formatPLN(m.subscriptionFee)}</td></tr>
+        <tr class="subtotal negative"><td>Итого Allegro</td><td>−${formatPLN(m.allegroTotal)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Доставка покупателям</td><td>−${formatPLN(m.deliveryCost)}</td></tr>
+        <tr class="negative"><td>Возвраты</td><td>−${formatPLN(m.returnCost)}</td></tr>
+        <tr class="subtotal negative"><td>Итого логистика</td><td>−${formatPLN(m.logisticsTotal)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr class="negative"><td>Реклама</td><td>−${formatPLN(m.advertisingCost)}</td></tr>
+        <tr class="subtotal"><td>Прибыль операционная</td><td>${formatPLN(m.profitOperational)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        ${business.businessForm === 'JDG' && m.zusSocial > 0 ? `<tr class="negative"><td>ZUS społeczne</td><td>−${formatPLN(m.zusSocial)}</td></tr>` : ''}
+        ${business.businessForm === 'JDG' && m.zusHealth > 0 ? `<tr class="negative"><td>ZUS zdrowotna</td><td>−${formatPLN(m.zusHealth)}</td></tr>` : ''}
+        ${employeesCost.headcount > 0 ? `<tr class="negative"><td>Сотрудники (${employeesCost.headcount})</td><td>−${formatPLN(m.fixedEmployees)}</td></tr>` : ''}
+        <tr class="negative"><td>Прочие фикс.</td><td>−${formatPLN(m.fixedOther)}</td></tr>
+        <tr class="subtotal negative"><td>Итого фикс. расходы</td><td>−${formatPLN(m.fixedTotal)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr><td>До налогов</td><td>${formatPLN(m.profitBeforeTax)}</td></tr>
+        <tr class="negative"><td>Налог</td><td>−${formatPLN(m.incomeTax)}</td></tr>
+        ${m.dividendTax > 0 ? `<tr class="negative"><td>Дивиденды 19%</td><td>−${formatPLN(m.dividendTax)}</td></tr>` : ''}
+        <tr class="total"><td>💰 НА РУКИ</td><td>${formatPLN(m.profitNet)}</td></tr>
+        <tr><td colspan="2" style="height: 8px; border: none;"></td></tr>
+        <tr><td>VAT к уплате</td><td style="color: #ea580c;">${formatPLN(m.vatToPay)}</td></tr>
+      </table>
+    </div>
+  </div>
+  
+  <div class="summary">
+    <div class="summary-card green">
+      <div class="label">На руки / месяц</div>
+      <div class="value">${formatPLN(m.profitNet)}</div>
+    </div>
+    <div class="summary-card blue">
+      <div class="label">Маржа</div>
+      <div class="value">${u.marginPercent.toFixed(1)}%</div>
+    </div>
+    <div class="summary-card purple">
+      <div class="label">ROI</div>
+      <div class="value">${u.roi.toFixed(1)}%</div>
+    </div>
+    <div class="summary-card orange">
+      <div class="label">VAT к уплате</div>
+      <div class="value">${formatPLN(m.vatToPay)}</div>
+    </div>
+  </div>
+  
+  <div class="section comparison">
+    <h2>📊 СРАВНЕНИЕ НАЛОГОВЫХ РЕЖИМОВ</h2>
+    <table>
+      <tr>
+        <th>Режим</th>
+        <th>Налог/мес</th>
+        <th>ZUS/мес</th>
+        <th>Дивиденды</th>
+        <th>На руки/мес</th>
+      </tr>
+      ${taxComparison.map(t => `
+        <tr class="${t.net === Math.max(...taxComparison.map(x => x.net)) ? 'best' : ''}">
+          <td><strong>${t.name}</strong><br><small style="color:#9ca3af">${t.description}</small></td>
+          <td>${formatPLN(t.tax)}</td>
+          <td>${formatPLN(t.zus)}</td>
+          <td>${t.div > 0 ? formatPLN(t.div) : '—'}</td>
+          <td><strong>${formatPLN(t.net)}</strong></td>
+        </tr>
+      `).join('')}
+    </table>
+  </div>
+  
+  <div class="footer">
+    Allegro P&L Calculator v8 • Сгенерировано ${new Date().toLocaleString('ru-RU')}<br>
+    Проконсультируйтесь с księgowy для точного расчёта налогов
+  </div>
+</body>
+</html>`;
+    
+    // Скачиваем как HTML файл
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `allegro_pnl_${new Date().toISOString().split('T')[0]}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const isNonEU = business.importRegion.startsWith('nonEU');
+  const smartPrice = getSmartPrice(sales.salePrice, allegro.deliveryMethod);
+
+  // === RENDER ===
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-100 p-2 sm:p-4">
+      <div className="max-w-2xl mx-auto">
+        
+        {/* HEADER */}
+        <div className="bg-gray-200 rounded-xl border border-gray-400 p-4 mb-4">
+          <div className="flex items-center justify-between mb-3">
+            <h1 className="text-xl font-bold text-gray-800">📊 Allegro Calculator</h1>
+            <button onClick={exportToExcel} className="bg-green-100 text-green-700 px-3 py-1.5 rounded text-sm border border-green-300 shadow-md">📥 Экспорт</button>
+          </div>
+          
+          {/* Toggle all button */}
+          <button 
+            onClick={() => setAllCollapsed(prev => prev === true ? false : true)}
+            className="w-full bg-blue-50 hover:bg-blue-100 text-blue-700 px-4 py-2 rounded-lg text-sm font-medium shadow-md"
+          >
+            {allCollapsed ? '▼ Развернуть всё' : '▲ Свернуть всё'}
+          </button>
+        </div>
+
+        {/* Single column layout */}
+        <div className="space-y-4">
+            
+            {/* BUSINESS */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Настройки бизнеса" icon="⚙️">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Форма бизнеса</label>
+                  <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={business.businessForm} onChange={(e) => setBusiness({...business, businessForm: e.target.value})}>
+                    <option value="JDG">JDG (ИП)</option>
+                    <option value="SpZoo">Sp. z o.o. (ООО)</option>
+                  </select>
+                </div>
+                
+                {business.businessForm === 'JDG' ? (
+                  <>
+                    <div>
+                      <label className="block text-sm text-gray-600 mb-1">Режим налогообложения</label>
+                      <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                        value={business.taxRegime} onChange={(e) => setBusiness({...business, taxRegime: e.target.value})}>
+                        <option value="ryczalt">Ryczałt 3% (от выручки netto)</option>
+                        <option value="liniowy">Liniowy 19% (от прибыли)</option>
+                        <option value="skala">Skala 12%/32% (прогрессивный)</option>
+                      </select>
+                    </div>
+                    
+                    {business.taxRegime === 'ryczalt' && (
+                      <div>
+                        <Tooltip text="Для Ryczałt składka zdrowotna зависит от годового przychodu (выручки). Выберите ожидаемый порог.">
+                          <label className="block text-sm text-gray-600 mb-1">Годовой przychód (для zdrowotnej)</label>
+                        </Tooltip>
+                        <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                          value={business.ryczaltRevenueThreshold} onChange={(e) => setBusiness({...business, ryczaltRevenueThreshold: e.target.value})}>
+                          <option value="60k">до 60 000 zł (zdrow. 462 zł/мес)</option>
+                          <option value="300k">60 000 — 300 000 zł (zdrow. 769 zł/мес)</option>
+                          <option value="300k+">выше 300 000 zł (zdrow. 1385 zł/мес)</option>
+                        </select>
+                      </div>
+                    )}
+                    
+                    <div>
+                      <Tooltip text="Składki społeczne зависят от стажа: Ulga (1-6 мес) → Preferencyjny (7-30 мес) → Duży ZUS. Mały ZUS Plus — альтернатива при доходе до 120k zł/год.">
+                        <label className="block text-sm text-gray-600 mb-1">Тип ZUS (społeczne)</label>
+                      </Tooltip>
+                      <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                        value={business.zusType} onChange={(e) => setBusiness({...business, zusType: e.target.value})}>
+                        <option value="ulga">Ulga na start (1-6 мес) — 0 zł</option>
+                        <option value="preferencyjny">Preferencyjny (7-30 мес) — 442.90 zł</option>
+                        <option value="maly">Mały ZUS Plus — ~600 zł</option>
+                        <option value="duzy">Duży ZUS (с 31 мес) — 1773.96 zł</option>
+                      </select>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block text-sm text-gray-600 mb-1">Ставка CIT</label>
+                    <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={business.citRate} onChange={(e) => setBusiness({...business, citRate: e.target.value})}>
+                      <option value="9">CIT 9% + дивиденды 19%</option>
+                      <option value="19">CIT 19% + дивиденды 19%</option>
+                    </select>
+                  </div>
+                )}
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Плательщик VAT</label>
+                  <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={business.isVatPayer ? 'yes' : 'no'} onChange={(e) => setBusiness({...business, isVatPayer: e.target.value === 'yes'})}>
+                    <option value="yes">Да</option>
+                    <option value="no">Нет</option>
+                  </select>
+                </div>
+              </div>
+            </CollapsibleBlock>
+
+            {/* PURCHASE */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Закупка и логистика" icon="📦">
+              <div className="space-y-3">
+                {/* Row 1: Region + Currency + Price */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <Tooltip text="Откуда везёте товар. Влияет на пошлины и VAT при импорте.">
+                      <label className="block text-sm text-gray-600 mb-1">Регион импорта</label>
+                    </Tooltip>
+                    <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700 text-sm"
+                      value={business.importRegion} onChange={(e) => setBusiness({...business, importRegion: e.target.value})}>
+                      <option value="nonEU">🌍 Вне ЕС</option>
+                      <option value="EU">🇪🇺 Из ЕС</option>
+                      <option value="PL">🇵🇱 Польша</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Tooltip text="Валюта, в которой указана цена закупки у поставщика">
+                      <label className="block text-sm text-gray-600 mb-1">Валюта закупки</label>
+                    </Tooltip>
+                    <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={business.currency} onChange={(e) => setBusiness({...business, currency: e.target.value})}>
+                      <option value="EUR">EUR</option>
+                      <option value="USD">USD</option>
+                      <option value="CNY">CNY</option>
+                      <option value="PLN">PLN</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Tooltip text={isNonEU 
+                      ? "Цена от поставщика. Для non-EU всегда без VAT (netto)." 
+                      : "Цена от поставщика. Укажите с VAT или без — используйте чекбокс ниже."}>
+                      <label className="block text-sm text-gray-600 mb-1">Цена за штуку</label>
+                    </Tooltip>
+                    <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.unitPrice} onChange={(v) => setPurchase({...purchase, unitPrice: v})} />
+                  </div>
+                </div>
+                
+                {/* Price info */}
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-gray-500">= {formatPLN(calculations.purchaseNettoPLN)} netto</span>
+                  {!isNonEU && (
+                    <label className="flex items-center gap-1 ml-auto">
+                      <input type="checkbox" checked={purchase.priceWithVat === true}
+                        onChange={(e) => setPurchase({...purchase, priceWithVat: e.target.checked})} />
+                      <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                    </label>
+                  )}
+                </div>
+                
+                {/* Row 2: Exchange rates */}
+                <div className="flex flex-wrap items-center gap-3 text-sm p-2 bg-gray-50 rounded-lg">
+                  {['EUR', 'USD', 'CNY'].map(cur => (
+                    <div key={cur} className="flex items-center gap-1">
+                      <span className="text-gray-500">{cur}:</span>
+                      {exchangeRates.manualMode ? (
+                        <input type="text" inputMode="decimal" className="w-14 p-1 border rounded text-center text-sm"
+                          value={exchangeRates[cur]} onChange={(e) => updateManualRate(cur, e.target.value)} />
+                      ) : (
+                        <span className="font-medium">{exchangeRates[cur]?.toFixed(2)}</span>
+                      )}
+                    </div>
+                  ))}
+                  <button onClick={fetchExchangeRates} className="text-gray-400 hover:text-blue-600">🔄</button>
+                  <button onClick={() => setExchangeRates(p => ({ ...p, manualMode: !p.manualMode }))}
+                    className={`px-2 py-0.5 rounded text-xs ${exchangeRates.manualMode ? 'bg-orange-100 text-orange-600' : 'text-gray-400'}`}>✏️</button>
+                  {exchangeRates.lastUpdate && (
+                    <span className="text-gray-400 text-xs ml-auto">{formatDate(exchangeRates.lastUpdate)}</span>
+                  )}
+                </div>
+                
+                {/* Row 3: Batch + Weight */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Tooltip text="Количество единиц в одной партии для расчёта логистики на штуку">
+                      <label className="block text-sm text-gray-600 mb-1">Кол-во штук в партии</label>
+                    </Tooltip>
+                    <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.batchSize} onChange={(v) => setPurchase({...purchase, batchSize: Math.max(1, Math.round(v))})} />
+                  </div>
+                  <div>
+                    <Tooltip text="Вес одной единицы товара для расчёта доставки">
+                      <label className="block text-sm text-gray-600 mb-1">Вес 1 шт (кг)</label>
+                    </Tooltip>
+                    <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.weight} onChange={(v) => setPurchase({...purchase, weight: v})} />
+                  </div>
+                </div>
+                
+                <div>
+                  <Tooltip text="Габариты товара в упаковке для определения размера посылки">
+                    <label className="block text-sm text-gray-600 mb-1">Размеры (см): Д × Ш × В</label>
+                  </Tooltip>
+                  <div className="grid grid-cols-3 gap-2">
+                    <NumberInput placeholder="Длина" className="p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.length} onChange={(v) => setPurchase({...purchase, length: Math.round(v)})} />
+                    <NumberInput placeholder="Ширина" className="p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.width} onChange={(v) => setPurchase({...purchase, width: Math.round(v)})} />
+                    <NumberInput placeholder="Высота" className="p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={purchase.height} onChange={(v) => setPurchase({...purchase, height: Math.round(v)})} />
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Пачкомат: {suggestedParcelSize === 'OVERSIZE' ? '❌ Не влезет' : `✓ Размер ${suggestedParcelSize}`}
+                  </p>
+                </div>
+                
+                <div>
+                  <Tooltip text="Код товарной номенклатуры для расчёта таможенной пошлины при импорте из non-EU">
+                    <label className="block text-sm text-gray-600 mb-1">Код HS (пошлина)</label>
+                  </Tooltip>
+                  <select className={`w-full p-2 border rounded-lg ${isNonEU ? 'bg-amber-50 text-blue-700' : 'bg-gray-100 text-gray-400'}`}
+                    value={purchase.hsCode} onChange={(e) => setPurchase({...purchase, hsCode: e.target.value})} disabled={!isNonEU}>
+                    {Object.entries(customsDuties).map(([code, d]) => (
+                      <option key={code} value={code}>{code} — {d.name} ({d.rate}%)</option>
+                    ))}
+                  </select>
+                </div>
+                
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Tooltip text="Стоимость доставки всей партии от поставщика до вас">
+                      <label className="block text-sm text-gray-600 mb-1">Стоимость доставки партии</label>
+                    </Tooltip>
+                    <div className="flex gap-1">
+                      <NumberInput className="flex-1 p-2 border rounded-lg bg-amber-50 text-blue-700"
+                        value={purchase.batchDelivery} onChange={(v) => setPurchase({...purchase, batchDelivery: v})} />
+                      <select className="w-16 p-2 border rounded-lg bg-amber-50 text-blue-700 text-sm"
+                        value={purchase.deliveryCurrency} onChange={(e) => setPurchase({...purchase, deliveryCurrency: e.target.value})}>
+                        <option value="EUR">EUR</option>
+                        <option value="USD">USD</option>
+                        <option value="PLN">PLN</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <Tooltip text="Услуги таможенного брокера на всю партию (только для non-EU)">
+                      <label className="block text-sm text-gray-600 mb-1">Услуги брокера (PLN)</label>
+                    </Tooltip>
+                    <NumberInput className={`w-full p-2 border rounded-lg ${isNonEU ? 'bg-amber-50 text-blue-700' : 'bg-gray-100 text-gray-400'}`}
+                      value={purchase.brokerFee} onChange={(v) => setPurchase({...purchase, brokerFee: v})} disabled={!isNonEU} />
+                  </div>
+                </div>
+              </div>
+            </CollapsibleBlock>
+
+            {/* ALLEGRO */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Продажа на Allegro" icon="🏷️">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Категория товара</label>
+                  <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={allegro.category} onChange={(e) => setAllegro({...allegro, category: e.target.value})}>
+                    {Object.entries(allegroCommissions).map(([k, d]) => (
+                      <option key={k} value={k}>{d.rate}% — {d.name}</option>
+                    ))}
+                  </select>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Способ доставки</label>
+                  <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={allegro.deliveryMethod} onChange={(e) => setAllegro({...allegro, deliveryMethod: e.target.value})}>
+                    {Object.entries(deliveryCosts).map(([k, d]) => (
+                      <option key={k} value={k}>{d.name}</option>
+                    ))}
+                  </select>
+                </div>
+                
+                <div className="flex items-center gap-3">
+                  <input type="checkbox" id="smart" checked={allegro.useAllegroSmart} 
+                    onChange={(e) => setAllegro({...allegro, useAllegroSmart: e.target.checked})} />
+                  <Tooltip text={`Цена Smart зависит от стоимости товара:\n• до 50 zł: 3.99 zł\n• 50-100 zł: 4.99 zł\n• 100-200 zł: 5.99 zł\n• 200+ zł: 6.99 zł`}>
+                    <label htmlFor="smart" className="text-sm">Allegro Smart! ({formatPLN(smartPrice)})</label>
+                  </Tooltip>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Абонемент</label>
+                  <select className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={allegro.allegroSubscription} onChange={(e) => setAllegro({...allegro, allegroSubscription: e.target.value})}>
+                    <option value="none">Без абонемента (+1 zł/транз.)</option>
+                    <option value="podstawowy">Podstawowy (49 zł/мес)</option>
+                    <option value="profesjonalny">Profesjonalny (199 zł/мес)</option>
+                  </select>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Возвраты (%)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={costs.returnRate} onChange={(v) => setCosts({...costs, returnRate: v})} />
+                </div>
+              </div>
+            </CollapsibleBlock>
+
+            {/* COSTS */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Расходы" icon="📋">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Упаковка (PLN/шт)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={costs.packaging} onChange={(v) => setCosts({...costs, packaging: v})} />
+                  <label className="flex items-center gap-2 mt-1">
+                    <input type="checkbox" checked={costs.packagingWithVat !== false}
+                      onChange={(e) => setCosts({...costs, packagingWithVat: e.target.checked})} />
+                    <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                  </label>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Хранение (PLN/шт)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={costs.storage} onChange={(v) => setCosts({...costs, storage: v})} />
+                  <label className="flex items-center gap-2 mt-1">
+                    <input type="checkbox" checked={costs.storageWithVat !== false}
+                      onChange={(e) => setCosts({...costs, storageWithVat: e.target.checked})} />
+                    <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                  </label>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Фулфилмент (PLN/шт)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={costs.fulfillment} onChange={(v) => setCosts({...costs, fulfillment: v})} />
+                  <label className="flex items-center gap-2 mt-1">
+                    <input type="checkbox" checked={costs.fulfillmentWithVat !== false}
+                      onChange={(e) => setCosts({...costs, fulfillmentWithVat: e.target.checked})} />
+                    <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                  </label>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Реклама</label>
+                  <div className="flex gap-2">
+                    <select className="w-20 p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={costs.advertisingType} onChange={(e) => setCosts({...costs, advertisingType: e.target.value})}>
+                      <option value="fixed">PLN/шт</option>
+                      <option value="percent">%</option>
+                    </select>
+                    <NumberInput className="flex-1 p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={costs.advertisingType === 'fixed' ? costs.advertisingFixed : costs.advertisingPercent}
+                      onChange={(e) => setCosts({...costs, [costs.advertisingType === 'fixed' ? 'advertisingFixed' : 'advertisingPercent']: parseFloat(e.target.value) || 0})} />
+                  </div>
+                  <label className="flex items-center gap-2 mt-1">
+                    <input type="checkbox" checked={costs.advertisingWithVat !== false}
+                      onChange={(e) => setCosts({...costs, advertisingWithVat: e.target.checked})} />
+                    <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                  </label>
+                </div>
+                
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Фикс. расходы/мес (бухгалтер...)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={costs.fixedMonthly} onChange={(v) => setCosts({...costs, fixedMonthly: v})} />
+                  <label className="flex items-center gap-2 mt-1">
+                    <input type="checkbox" checked={costs.fixedWithVat === true}
+                      onChange={(e) => setCosts({...costs, fixedWithVat: e.target.checked})} />
+                    <span className="text-xs text-gray-500">В цену включен VAT 23%</span>
+                  </label>
+                </div>
+              </div>
+            </CollapsibleBlock>
+
+            {/* SALES */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Цена и объём продаж" icon="💰">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Цена продажи (PLN brutto)</label>
+                  <NumberInput 
+                    className="w-full p-3 border rounded-lg bg-amber-50 text-blue-700 text-xl font-bold"
+                    value={sales.salePrice} onChange={(v) => setSales({...sales, salePrice: v})} />
+                  <p className="text-sm text-gray-500 mt-1">Netto: {formatPLN(calculations.salePriceNetto)}</p>
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-600 mb-1">Продаж в месяц (шт)</label>
+                  <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                    value={sales.monthlySales} onChange={(v) => setSales({...sales, monthlySales: Math.max(1, Math.round(v))})} />
+                </div>
+              </div>
+            </CollapsibleBlock>
+
+            {/* EMPLOYEES */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Сотрудники" icon="👥">
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm text-gray-600 mb-1">Количество</label>
+                    <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={employees.count} onChange={(v) => setEmployees({...employees, count: Math.max(0, Math.round(v))})} />
+                  </div>
+                  <div>
+                    <label className="block text-sm text-gray-600 mb-1">Зарплата brutto</label>
+                    <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                      value={employees.avgSalaryBrutto} onChange={(v) => setEmployees({...employees, avgSalaryBrutto: v})} />
+                  </div>
+                </div>
+                
+                {business.businessForm === 'SpZoo' && (
+                  <div className="border-t pt-3">
+                    <div className="flex items-center gap-2 mb-2">
+                      <input type="checkbox" id="ownerPayroll" checked={employees.ownerOnPayroll} 
+                        onChange={(e) => setEmployees({...employees, ownerOnPayroll: e.target.checked})} />
+                      <label htmlFor="ownerPayroll" className="text-sm text-gray-600">Владелец на зарплате</label>
+                    </div>
+                    {employees.ownerOnPayroll && (
+                      <div>
+                        <label className="block text-sm text-gray-600 mb-1">Зарплата владельца (brutto)</label>
+                        <NumberInput className="w-full p-2 border rounded-lg bg-amber-50 text-blue-700"
+                          value={employees.ownerSalaryBrutto} onChange={(v) => setEmployees({...employees, ownerSalaryBrutto: v})} />
+                      </div>
+                    )}
+                  </div>
+                )}
+                
+                {employeesCost.total > 0 && (
+                  <div className="bg-gray-50 rounded-lg p-3 space-y-2">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500">Зарплаты:</span>
+                      <span>{formatPLN(employeesCost.salaries)}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500">ZUS работодателя (~20%):</span>
+                      <span>{formatPLN(employeesCost.zusEmployer)}</span>
+                    </div>
+                    <div className="flex justify-between font-medium border-t pt-2">
+                      <span>Итого ФОТ/мес:</span>
+                      <span className="text-red-600">{formatPLN(employeesCost.total)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </CollapsibleBlock>
+
+            {/* KPI */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className={`rounded-xl p-3 text-center border-2 border-gray-300 ${calculations.profitNet >= 0 ? 'bg-green-100' : 'bg-red-100'}`}>
+                <div className={`text-xl font-bold ${calculations.profitNet >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                  {formatPLN(calculations.profitNet)}
+                </div>
+                <div className="text-xs text-gray-500">На руки/шт</div>
+              </div>
+              <div className={`rounded-xl p-3 text-center border-2 border-gray-300 ${calculations.marginPercent >= 15 ? 'bg-green-100' : calculations.marginPercent >= 10 ? 'bg-yellow-100' : 'bg-red-100'}`}>
+                <div className="text-xl font-bold">{calculations.marginPercent.toFixed(1)}%</div>
+                <div className="text-xs text-gray-500">Маржа</div>
+              </div>
+              <div className="rounded-xl p-3 text-center bg-blue-100 border-2 border-gray-300">
+                <div className="text-xl font-bold">{calculations.roi.toFixed(0)}%</div>
+                <div className="text-xs text-gray-500">ROI</div>
+              </div>
+              <div className={`rounded-xl p-3 text-center border-2 border-gray-300 ${
+                calculations.breakEvenUnits <= sales.monthlySales * 0.7 ? 'bg-green-100' : 
+                calculations.breakEvenUnits <= sales.monthlySales ? 'bg-yellow-100' : 'bg-red-100'
+              }`}>
+                <div className="text-xl font-bold">{calculations.breakEvenUnits === Infinity ? '∞' : calculations.breakEvenUnits}</div>
+                <div className="text-xs text-gray-500">Безубыт.</div>
+              </div>
+            </div>
+            
+            {/* MONTHLY NET - BIG */}
+            <div className={`rounded-xl p-4 text-center ${calculations.monthly.profitNet >= 0 ? 'bg-gradient-to-r from-green-400 to-emerald-500' : 'bg-gradient-to-r from-red-400 to-rose-500'}`}>
+              <div className="text-3xl font-bold text-white">{formatPLN(calculations.monthly.profitNet)}</div>
+              <div className="text-sm text-white/80">На руки / месяц</div>
+            </div>
+
+            {/* WARNINGS */}
+            {warnings.length > 0 && (
+              <div className="space-y-1">
+                {warnings.map((w, i) => (
+                  <div key={i} className={`p-2 rounded text-xs ${w.type === 'error' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
+                    {w.type === 'error' ? '⚠️' : '💡'} {w.text}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* UNIT CALCULATION */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Расчёт на 1 штуку" icon="🧮">
+              <div className="space-y-1 text-sm">
+                
+                <div className="font-medium bg-gray-100 p-1.5 rounded">ВЫРУЧКА</div>
+                <Row label="Цена brutto" value={calculations.salePriceBrutto} sub />
+                <Row label="VAT исходящий (23%)" value={calculations.outputVat} negative sub />
+                <Row label="Цена netto" value={calculations.salePriceNetto} bold />
+                
+                <div className="font-medium bg-gray-100 p-1.5 rounded mt-2">СЕБЕСТОИМОСТЬ</div>
+                <Row label="Закупка netto" value={calculations.purchaseNettoPLN} sub />
+                <Row label="Доставка партии" value={calculations.deliveryPerUnit} sub />
+                {calculations.dutyAmount > 0 && <Row label={`Пошлина ${calculations.dutyRatePercent}%`} value={calculations.dutyAmount} sub />}
+                {calculations.isNonEU && !business.isVatPayer && <Row label="Имп. VAT 23%" value={calculations.importVatAmount} sub />}
+                {calculations.brokerPerUnit > 0 && <Row label="Брокер" value={calculations.brokerPerUnit} sub />}
+                <Row label="Упаковка и др." value={calculations.costPackaging} sub />
+                <Row label="Итого себестоимость" value={calculations.costPerUnit} bold />
+                
+                <div className="font-medium bg-gray-100 p-1.5 rounded mt-2">РАСХОДЫ ALLEGRO</div>
+                <Row label={`Комиссия ${calculations.allegroFeePercent}%`} value={calculations.allegroFeeEffective} negative sub />
+                {calculations.subscriptionPerUnit > 0 && <Row label="Абонемент/шт" value={calculations.subscriptionPerUnit} negative sub />}
+                
+                <div className="font-medium bg-gray-100 p-1.5 rounded mt-2">ЛОГИСТИКА</div>
+                <Row label="Доставка покупателю" value={calculations.deliveryCostEffective} negative sub />
+                <Row label={`Возвраты ${costs.returnRate}%`} value={calculations.returnCost} negative sub />
+                {calculations.advertisingCost > 0 && <Row label="Реклама" value={calculations.advertisingCost} negative sub />}
+                
+                <div className="font-medium bg-gray-100 p-1.5 rounded mt-2">ПРИБЫЛЬ</div>
+                <Row label="Операционная" value={calculations.profitOperational} sub />
+                <Row label="Фикс. расходы (на ед.)" value={calculations.fixedPerUnit} negative sub />
+                <Row label="До налогов" value={calculations.profitBeforeTax} sub />
+                <Row label={calculations.taxDescription} value={calculations.incomeTax} negative sub />
+                <Row label="После налогов" value={calculations.profitAfterTax} sub />
+                {calculations.dividendTax > 0 && <Row label="Дивиденды 19%" value={calculations.dividendTax} negative sub />}
+                
+                <div className="flex justify-between p-2 mt-2 font-bold border-t-2 border-indigo-300 bg-gradient-to-r from-green-50 to-blue-50 rounded">
+                  <span className="text-indigo-800">💵 НА РУКИ</span>
+                  <span className={calculations.profitNet >= 0 ? 'text-green-600' : 'text-red-600'}>
+                    {formatPLN(calculations.profitNet)}
+                  </span>
+                </div>
+                
+                {business.isVatPayer && (
+                  <div className="flex justify-between p-1.5 mt-2 bg-orange-50 rounded text-orange-700">
+                    <span>VAT к уплате</span>
+                    <span className="font-medium">{formatPLN(calculations.vatToPay)}</span>
+                  </div>
+                )}
+              </div>
+            </CollapsibleBlock>
+
+            {/* P&L MONTHLY */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="P&L / месяц" icon="📈">
+              <div className="text-sm">
+                <Section title="ВЫРУЧКА" total={calculations.monthly.revenueNetto}>
+                  <Row label="Brutto" value={calculations.monthly.revenueBrutto} sub />
+                  <Row label="VAT" value={calculations.monthly.outputVat} negative sub />
+                </Section>
+
+                <Section title="СЕБЕСТОИМОСТЬ" total={-calculations.monthly.costTotal}>
+                  <Row label="Закупка" value={calculations.monthly.costPurchase} negative sub />
+                  <Row label="Логистика" value={calculations.monthly.costLogistics} negative sub />
+                  <Row label="Упаковка" value={calculations.monthly.costPackaging} negative sub />
+                </Section>
+
+                <Section title="ALLEGRO" total={-calculations.monthly.allegroTotal}>
+                  <Row label="Комиссия" value={calculations.monthly.allegroFee} negative sub />
+                  {calculations.monthly.subscriptionFee > 0 && <Row label="Абонемент" value={calculations.monthly.subscriptionFee} negative sub />}
+                </Section>
+
+                <Section title="ЛОГИСТИКА" total={-calculations.monthly.logisticsTotal}>
+                  <Row label="Доставка" value={calculations.monthly.deliveryCost} negative sub />
+                  <Row label="Возвраты" value={calculations.monthly.returnCost} negative sub />
+                </Section>
+
+                <Divider label="ОПЕРАЦ. ПРИБЫЛЬ" value={calculations.monthly.profitOperational} type="subtotal" />
+
+                <Section title="ФИКСИРОВАННЫЕ" total={-calculations.monthly.fixedTotal}>
+                  {calculations.monthly.zusSocial > 0 && <Row label="ZUS społeczne" value={calculations.monthly.zusSocial} negative sub />}
+                  {calculations.monthly.zusHealth > 0 && <Row label="ZUS zdrowotna" value={calculations.monthly.zusHealth} negative sub />}
+                  {calculations.monthly.fixedEmployees > 0 && <Row label="ФОТ сотрудников" value={calculations.monthly.fixedEmployees} negative sub />}
+                  {calculations.monthly.fixedOther > 0 && <Row label="Прочие" value={calculations.monthly.fixedOther} negative sub />}
+                </Section>
+
+                <Divider label="ДО НАЛОГОВ" value={calculations.monthly.profitBeforeTax} type="subtotal" />
+
+                <Row label={calculations.taxDescription} value={calculations.monthly.incomeTax} negative />
+                
+                <Divider label="ПОСЛЕ НАЛОГОВ" value={calculations.monthly.profitAfterTax} type="subtotal" />
+                
+                {calculations.monthly.dividendTax > 0 && (
+                  <Row label="Дивиденды 19%" value={calculations.monthly.dividendTax} negative />
+                )}
+
+                <Divider label="💵 НА РУКИ" value={calculations.monthly.profitNet} type="final" />
+
+                {business.businessForm === 'SpZoo' && employees.ownerOnPayroll && (
+                  <div className="mt-2 p-2 bg-blue-50 rounded text-sm">
+                    <span className="text-blue-700">
+                      ℹ️ Дивиденды. Зарплата директора ({formatPLN(employees.ownerSalaryBrutto)} brutto ≈ {formatPLN(employees.ownerSalaryBrutto * 0.7)} netto) выплачивается отдельно
+                    </span>
+                  </div>
+                )}
+
+                {business.isVatPayer && (
+                  <div className="mt-2 p-2 bg-orange-50 rounded flex justify-between text-sm">
+                    <span className="text-orange-700">VAT к уплате</span>
+                    <span className="font-medium text-orange-700">{formatPLN(calculations.monthly.vatToPay)}</span>
+                  </div>
+                )}
+              </div>
+            </CollapsibleBlock>
+
+            {/* TAX COMPARISON */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Сравнение режимов" icon="📊">
+              <div className="space-y-4">
+                {/* JDG Section */}
+                <div className="bg-blue-50 rounded-lg p-3">
+                  <div className="text-sm font-semibold text-blue-800 mb-2">JDG (ИП)</div>
+                  <div className="space-y-1">
+                    {taxComparison.filter(r => r.group === 'JDG').map((r, i) => {
+                      const isBest = taxComparison.filter(x => x.group === 'JDG').sort((a, b) => b.net - a.net)[0] === r;
+                      return (
+                        <div key={i} className="flex justify-between items-center p-1.5 rounded text-sm hover:bg-blue-100">
+                          <div className="flex flex-col">
+                            <span className="flex items-center gap-1">
+                              {r.name}
+                              {isBest && <span className="text-green-600 text-xs font-medium">✓ лучший</span>}
+                            </span>
+                            <span className="text-xs text-gray-500">{r.description}</span>
+                          </div>
+                          <span className={`font-medium ${r.net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                            {formatPLN(r.net)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                
+                {/* Sp. z o.o. Section */}
+                <div className="bg-purple-50 rounded-lg p-3">
+                  <div className="text-sm font-semibold text-purple-800 mb-2">Sp. z o.o. (ООО)</div>
+                  <div className="space-y-1">
+                    {taxComparison.filter(r => r.group === 'Sp. z o.o.').map((r, i) => {
+                      const isBest = taxComparison.filter(x => x.group === 'Sp. z o.o.').sort((a, b) => b.net - a.net)[0] === r;
+                      return (
+                        <div key={i} className="flex justify-between items-center p-1.5 rounded text-sm hover:bg-purple-100">
+                          <div className="flex flex-col">
+                            <span className="flex items-center gap-1">
+                              {r.name}
+                              {isBest && <span className="text-green-600 text-xs font-medium">✓ лучший</span>}
+                            </span>
+                            <span className="text-xs text-gray-500">{r.description}</span>
+                          </div>
+                          <span className={`font-medium ${r.net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                            {formatPLN(r.net)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                
+                <p className="text-xs text-gray-400 mt-2">
+                  * ZUS społeczne: {zusSocialRates[business.zusType === 'pelny' ? 'duzy' : business.zusType]?.name || 'Mały ZUS Plus'} ({zusSocialRates[business.zusType === 'pelny' ? 'duzy' : business.zusType]?.social || 600} zł) + zdrowotna<br/>
+                  * Skala: прогноз года {formatPLN(calculations.monthly.profitOperational * 12 - (employeesCost.total + costs.fixedMonthly) * 12)}
+                </p>
+              </div>
+            </CollapsibleBlock>
+
+            {/* NOTES */}
+            <CollapsibleBlock globalToggle={allCollapsed} title="Примечания и ограничения" icon="📝">
+              <div className="text-xs text-gray-600 space-y-2">
+                <div className="p-2 bg-amber-50 rounded-lg">
+                  <div className="font-semibold text-amber-800 mb-1">⚠️ Расчёт приблизительный</div>
+                  <p>Калькулятор даёт оценку для планирования. Для точных расчётов обратитесь к księgowy.</p>
+                </div>
+                
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-gray-700">ZUS 2025:</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-gray-500">
+                    <li><b>Mały ZUS Plus</b> — индивидуально от дохода прошлого года (~350-1400 zł). Здесь усреднённо ~600 zł</li>
+                    <li><b>Zdrowotna Skala/Liniowy</b> — считается от дохода предыдущего месяца, min 420 zł</li>
+                    <li><b>Odliczenie zdrowotnej</b> — Liniowy до 12 900 zł/год ✓, Ryczałt 50% ✓, Skala — нет</li>
+                    <li><b>Rok składkowy</b> — zdrowotna 02.2025-01.2026, społeczne 04.2025-03.2026</li>
+                  </ul>
+                </div>
+                
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-gray-700">Allegro (март 2025):</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-gray-500">
+                    <li>Prowizje 1-17% netto в зависимости от категории и цены</li>
+                    <li>Ставки могут меняться — проверяйте <a href="https://allegro.pl/dla-sprzedajacych/cennik" target="_blank" className="text-blue-600 underline">актуальный cennik</a></li>
+                    <li>Smart! dopłaty зависят от категории — здесь усреднённо</li>
+                  </ul>
+                </div>
+                
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-gray-700">Налоги 2025:</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-gray-500">
+                    <li><b>Kwota wolna</b> — 30 000 zł (планы на 36 000 zł пока не приняты)</li>
+                    <li><b>Ryczałt</b> — для торговли 3%, для других видов деятельности иные ставки</li>
+                    <li><b>Sp. z o.o.</b> — ZUS владельца не учтён (зависит от формы выплат)</li>
+                  </ul>
+                </div>
+                
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-gray-700">Не учтено:</div>
+                  <ul className="list-disc list-inside space-y-0.5 text-gray-500">
+                    <li>IP Box (5% для IT), ulgi inwestycyjne, straty z прошлых лет</li>
+                    <li>Koszty księgowości, konta bankowego, oprogramowania</li>
+                  </ul>
+                </div>
+                
+                <p className="text-gray-400 pt-2 border-t">
+                  Последнее обновление ставок: декабрь 2025 • Источники: ZUS.pl, Allegro.pl, podatki.gov.pl
+                </p>
+              </div>
+            </CollapsibleBlock>
+        </div>
+
+        <p className="text-center text-gray-400 text-xs mt-4">v10 • Проконсультируйтесь с księgowy przed podjęciem decyzji</p>
+      </div>
+    </div>
+  );
+};
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<AllegroCalculator />);
+  </script>
+<script>
+  // Service Worker Registration
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js')
+        .then(reg => console.log('SW registered'))
+        .catch(err => console.log('SW registration failed:', err));
+    });
+  }
+</script>
+</body>
+</html>
