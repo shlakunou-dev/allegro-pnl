@@ -7,7 +7,7 @@
   
   <!-- PWA Meta Tags -->
   <meta name="description" content="Калькулятор прибыльности для продаж на Allegro">
-  <meta name="theme-color" content="#f97316">
+  <meta name="theme-color" content="#64748b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Allegro P&L">
@@ -94,7 +94,7 @@ const Section = ({ title, children, defaultOpen = true, total }) => {
 };
 
 // === COLLAPSIBLE BLOCK (for input sections) ===
-const CollapsibleBlock = ({ title, icon, children, defaultOpen = false, defaultCollapsed = false, globalToggle = null, gradient = "from-gray-100 to-gray-50", arrowColor = "text-gray-500" }) => {
+const CollapsibleBlock = ({ title, icon, children, defaultOpen = false, defaultCollapsed = false, globalToggle = null }) => {
   // defaultCollapsed имеет приоритет для обратной совместимости
   const initialState = defaultCollapsed ? false : defaultOpen;
   const [isOpen, setIsOpen] = useState(initialState);
@@ -109,13 +109,13 @@ const CollapsibleBlock = ({ title, icon, children, defaultOpen = false, defaultC
   }, [globalToggle, lastGlobalToggle]);
   
   return (
-    <div className="bg-white rounded-xl shadow-dark overflow-hidden">
+    <div className="bg-white rounded-xl shadow-dark overflow-hidden border border-slate-300">
       <div 
-        className={`flex items-center justify-between p-4 cursor-pointer bg-gradient-to-r ${gradient} ${isOpen ? 'border-b border-gray-200' : ''}`}
+        className={`flex items-center justify-between p-4 cursor-pointer bg-gradient-to-r from-slate-100 to-gray-50 hover:from-slate-200 hover:to-gray-100 ${isOpen ? 'border-b border-gray-200' : ''}`}
         onClick={() => setIsOpen(!isOpen)}
       >
         <h2 className="font-semibold text-gray-800">{icon} {title}</h2>
-        <span className={arrowColor}>{isOpen ? '▼' : '▶'}</span>
+        <span className="text-slate-500">{isOpen ? '▼' : '▶'}</span>
       </div>
       {isOpen && <div className="px-4 pb-4 pt-3">{children}</div>}
     </div>
@@ -1395,17 +1395,17 @@ const AllegroCalculator = () => {
       <div className="max-w-2xl mx-auto">
         
         {/* HEADER */}
-        <div className="bg-white rounded-xl shadow-dark overflow-hidden mb-4">
-          <div className="bg-gradient-to-r from-orange-100 to-amber-50 p-4">
+        <div className="bg-white rounded-xl shadow-dark overflow-hidden border border-slate-300 mb-4">
+          <div className="bg-gradient-to-r from-slate-100 to-gray-50 p-4">
             <div className="flex items-center justify-between mb-3">
               <h1 className="text-xl font-bold text-gray-800">📊 Allegro Calculator</h1>
-              <button onClick={exportToExcel} className="bg-orange-200 text-gray-800 px-3 py-1.5 rounded text-sm border border-orange-300 hover:bg-orange-300">📥 Экспорт</button>
+              <button onClick={exportToExcel} className="bg-slate-200 text-gray-800 px-3 py-1.5 rounded text-sm border border-slate-300 hover:bg-slate-300">📥 Экспорт</button>
             </div>
             
             {/* Toggle all button */}
             <button 
               onClick={() => setAllCollapsed(prev => prev === true ? false : true)}
-              className="w-full bg-orange-200 hover:bg-orange-300 text-gray-800 px-4 py-2 rounded-lg text-sm font-medium border border-orange-300"
+              className="w-full bg-slate-200 hover:bg-slate-300 text-gray-800 px-4 py-2 rounded-lg text-sm font-medium border border-slate-300"
             >
               {allCollapsed ? '▼ Развернуть всё' : '▲ Свернуть всё'}
             </button>
@@ -1416,7 +1416,7 @@ const AllegroCalculator = () => {
         <div className="space-y-4">
             
             {/* BUSINESS */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Настройки бизнеса" icon="⚙️" gradient="from-blue-100 to-indigo-50 hover:from-blue-200 hover:to-indigo-100" arrowColor="text-blue-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Настройки бизнеса" icon="⚙️">
               <div className="space-y-3">
                 <div>
                   <label className="block text-sm text-gray-600 mb-1">Форма бизнеса</label>
@@ -1489,7 +1489,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* PURCHASE */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Закупка и логистика" icon="📦" gradient="from-orange-100 to-amber-50 hover:from-orange-200 hover:to-amber-100" arrowColor="text-orange-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Закупка и логистика" icon="📦">
               <div className="space-y-3">
                 {/* Saved Products */}
                 <ProductCombobox
@@ -1645,7 +1645,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* ALLEGRO */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Продажа на Allegro" icon="🏷️" gradient="from-green-100 to-emerald-50 hover:from-green-200 hover:to-emerald-100" arrowColor="text-green-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Продажа на Allegro" icon="🏷️">
               <div className="space-y-3">
                 <div>
                   <label className="block text-sm text-gray-600 mb-1">Категория товара</label>
@@ -1694,7 +1694,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* COSTS */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Расходы" icon="📋" gradient="from-red-100 to-rose-50 hover:from-red-200 hover:to-rose-100" arrowColor="text-red-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Расходы" icon="📋">
               <div className="space-y-3">
                 <div>
                   <label className="block text-sm text-gray-600 mb-1">Упаковка (PLN/шт)</label>
@@ -1764,12 +1764,12 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* SALES */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Цена и объём продаж" icon="💰" gradient="from-yellow-100 to-amber-50 hover:from-yellow-200 hover:to-amber-100" arrowColor="text-yellow-600">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Цена и объём продаж" icon="💰">
               <div className="space-y-3">
                 <div>
                   <label className="block text-sm text-gray-600 mb-1">Цена продажи (PLN brutto)</label>
                   <NumberInput 
-                    className="w-full p-3 border rounded-lg bg-amber-50 text-blue-700 text-xl font-bold"
+                    className="w-full p-3 border-2 border-gray-400 shadow-md rounded-lg bg-amber-50 text-blue-700 text-xl font-bold"
                     value={sales.salePrice} onChange={(v) => setSales({...sales, salePrice: v})} />
                   <p className="text-sm text-gray-500 mt-1">Netto: {formatPLN(calculations.salePriceNetto)}</p>
                 </div>
@@ -1782,7 +1782,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* EMPLOYEES */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Сотрудники" icon="👥" gradient="from-purple-100 to-violet-50 hover:from-purple-200 hover:to-violet-100" arrowColor="text-purple-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Сотрудники" icon="👥">
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -1876,7 +1876,7 @@ const AllegroCalculator = () => {
             )}
 
             {/* UNIT CALCULATION */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Расчёт на 1 штуку" icon="🧮" gradient="from-cyan-100 to-teal-50 hover:from-cyan-200 hover:to-teal-100" arrowColor="text-cyan-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Расчёт на 1 штуку" icon="🧮">
               <div className="space-y-1 text-sm">
                 
                 <div className="font-medium bg-gray-100 p-1.5 rounded">ВЫРУЧКА</div>
@@ -1927,7 +1927,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* P&L MONTHLY */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="P&L / месяц" icon="📈" gradient="from-emerald-100 to-green-50 hover:from-emerald-200 hover:to-green-100" arrowColor="text-emerald-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="P&L / месяц" icon="📈">
               <div className="text-sm">
                 <Section title="ВЫРУЧКА" total={calculations.monthly.revenueNetto}>
                   <Row label="Brutto" value={calculations.monthly.revenueBrutto} sub />
@@ -1989,7 +1989,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* TAX COMPARISON */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Сравнение режимов" icon="📊" gradient="from-indigo-100 to-blue-50 hover:from-indigo-200 hover:to-blue-100" arrowColor="text-indigo-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Сравнение режимов" icon="📊">
               <div className="space-y-4">
                 {/* JDG Section */}
                 <div className="bg-blue-50 rounded-lg p-3">
@@ -2047,7 +2047,7 @@ const AllegroCalculator = () => {
             </CollapsibleBlock>
 
             {/* NOTES */}
-            <CollapsibleBlock globalToggle={allCollapsed} title="Примечания и ограничения" icon="📝" gradient="from-slate-100 to-gray-50 hover:from-slate-200 hover:to-gray-100" arrowColor="text-slate-500">
+            <CollapsibleBlock globalToggle={allCollapsed} title="Примечания и ограничения" icon="📝">
               <div className="text-xs text-gray-600 space-y-2">
                 <div className="p-2 bg-amber-50 rounded-lg">
                   <div className="font-semibold text-amber-800 mb-1">⚠️ Расчёт приблизительный</div>

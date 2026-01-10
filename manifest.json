@@ -5,7 +5,7 @@
   "start_url": "/allegro-pnl/",
   "display": "standalone",
   "background_color": "#e2e8f0",
-  "theme_color": "#f97316",
+  "theme_color": "#64748b",
   "orientation": "portrait-primary",
   "icons": [
     {
