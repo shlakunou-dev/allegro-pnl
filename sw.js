@@ -1,12 +1,13 @@
-const CACHE_NAME = 'allegro-pnl-v2';
+const CACHE_NAME = 'allegro-pnl-v3';
 const urlsToCache = [
-  './',
-  './index.html',
-  './icon-192.png',
-  './icon-512.png'
+  '/allegro-pnl/',
+  '/allegro-pnl/index.html',
+  '/allegro-pnl/manifest.json',
+  '/allegro-pnl/icon-192.png',
+  '/allegro-pnl/icon-512.png'
 ];
 
-// Установка - кешируем файлы
+// Install
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
@@ -15,7 +16,7 @@ self.addEventListener('install', event => {
   );
 });
 
-// Активация - удаляем старые кеши
+// Activate - clean old caches
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(cacheNames => {
@@ -30,15 +31,17 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Fetch - сначала кеш, потом сеть
+// Fetch - network first, fallback to cache
 self.addEventListener('fetch', event => {
   event.respondWith(
-    caches.match(event.request)
+    fetch(event.request)
       .then(response => {
-        if (response) {
-          return response;
-        }
-        return fetch(event.request);
+        const responseClone = response.clone();
+        caches.open(CACHE_NAME).then(cache => {
+          cache.put(event.request, responseClone);
+        });
+        return response;
       })
+      .catch(() => caches.match(event.request))
   );
 });

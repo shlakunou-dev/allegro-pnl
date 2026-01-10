@@ -1,11 +1,11 @@
 {
   "name": "Allegro P&L Calculator",
   "short_name": "Allegro P&L",
-  "description": "Калькулятор прибыльности для продавцов Allegro",
-  "start_url": "./index.html",
+  "description": "Калькулятор прибыльности для продаж на Allegro",
+  "start_url": "/allegro-pnl/",
   "display": "standalone",
-  "background_color": "#FF5A00",
-  "theme_color": "#FF5A00",
+  "background_color": "#e2e8f0",
+  "theme_color": "#f97316",
   "orientation": "portrait-primary",
   "icons": [
     {
