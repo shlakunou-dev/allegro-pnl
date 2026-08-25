@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Woodito — импорт из Китая: расчёт экономики",
+  "version": "0.1.0",
+  "description": "Кнопка на карточке Allegro и панель на Alibaba: себестоимость с фрахтом и пошлиной, маржа, деньги на партию.",
+
+  "icons": {
+    "192": "icon-192.png",
+    "512": "icon-512.png"
+  },
+
+  "permissions": ["storage"],
+
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+
+  "action": {
+    "default_title": "Настройки расчёта",
+    "default_icon": { "192": "icon-192.png" }
+  },
+
+  "content_scripts": [
+    {
+      "matches": [
+        "https://allegro.pl/*",
+        "https://*.allegro.pl/*",
+        "https://www.alibaba.com/*",
+        "https://*.alibaba.com/*"
+      ],
+      "js": ["engine.js", "config.js", "extract.js", "panel.js", "content.js"],
+      "css": ["panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

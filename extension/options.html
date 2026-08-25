@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Woodito — настройки расчёта импорта</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: 32px 24px 60px;
+    background: #0f172a; color: #e2e8f0;
+    font: 400 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #f1f5f9; }
+  .sub { color: #64748b; font-size: 13px; margin-bottom: 28px; }
+  section { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: #94a3b8; margin: 0 0 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  label { display: block; font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+  input, select {
+    width: 100%; box-sizing: border-box; padding: 8px 10px;
+    background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+    color: #f1f5f9; font: 500 14px system-ui, sans-serif;
+  }
+  input:focus, select:focus { outline: none; border-color: #ff8a3d; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .check input { width: auto; }
+  .check label { margin: 0; font-size: 13px; color: #cbd5e1; }
+  .note { font-size: 11px; color: #64748b; margin-top: 10px; line-height: 1.5; }
+  .bar { position: sticky; bottom: 0; background: #0f172a; padding: 16px 0 0; display: flex; align-items: center; gap: 14px; }
+  button {
+    padding: 11px 26px; border: none; border-radius: 999px;
+    background: linear-gradient(135deg, #ff5a00, #ff8a3d); color: #fff;
+    font: 600 14px system-ui, sans-serif; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  .saved { color: #4ade80; font-size: 13px; opacity: 0; transition: opacity .2s; }
+  .saved.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Настройки расчёта импорта</h1>
+  <div class="sub">Задаётся один раз. Панель на Alibaba считает по этим цифрам.</div>
+
+  <section>
+    <h2>Фрахт Китай → Гданьск</h2>
+    <div class="grid">
+      <div><label>Сборный груз, $/м³</label><input id="lclPerCbm" type="number" step="1"></div>
+      <div><label>Контейнер 20′, $</label><input id="fcl20Price" type="number" step="50"></div>
+      <div><label>Объём 20′, м³</label><input id="fcl20Cbm" type="number" step="1"></div>
+      <div><label>Контейнер 40HQ, $</label><input id="fcl40Price" type="number" step="50"></div>
+      <div><label>Объём 40HQ, м³</label><input id="fcl40Cbm" type="number" step="1"></div>
+      <div><label>Авиа, $/кг</label><input id="airPerKg" type="number" step="0.1"></div>
+      <div><label>Порт → склад, zł</label><input id="portToWarehousePln" type="number" step="50"></div>
+      <div><label>Брокер, zł за декларацию</label><input id="brokerFeePln" type="number" step="50"></div>
+    </div>
+    <div class="note">
+      Бесплатного API с реальными ставками не существует — обновляй раз в 1–2 недели
+      по котировкам своего форвардера. Ориентир на август 2026: сборный ≈ $35/м³,
+      20′ ≈ $2 970–3 630, 40HQ ≈ $4 860–5 940, авиа ≈ $5,3/кг.
+    </div>
+  </section>
+
+  <section>
+    <h2>Бизнес</h2>
+    <div class="grid">
+      <div><label>Форма</label>
+        <select id="businessForm"><option value="JDG">JDG</option><option value="SpZoo">Sp. z o.o.</option></select>
+      </div>
+      <div><label>Налогообложение</label>
+        <select id="taxRegime">
+          <option value="ryczalt">Ryczałt</option>
+          <option value="liniowy">Liniowy 19%</option>
+          <option value="skala">Skala 12/32%</option>
+        </select>
+      </div>
+      <div><label>Ryczałt — годовой przychód</label>
+        <select id="ryczaltRevenueThreshold">
+          <option value="60k">до 60 тыс. zł</option>
+          <option value="300k">60–300 тыс. zł</option>
+          <option value="300k+">свыше 300 тыс. zł</option>
+        </select>
+      </div>
+      <div><label>ZUS</label>
+        <select id="zusType">
+          <option value="ulga">Ulga na start</option>
+          <option value="preferencyjny">Preferencyjny</option>
+          <option value="maly">Mały ZUS Plus</option>
+          <option value="duzy">Duży ZUS</option>
+        </select>
+      </div>
+    </div>
+    <div class="check"><input id="isVatPayer" type="checkbox"><label for="isVatPayer">Плательщик VAT</label></div>
+    <div class="check"><input id="art33a" type="checkbox"><label for="art33a">Оформлен art. 33a — импортный VAT не платится живыми деньгами</label></div>
+  </section>
+
+  <section>
+    <h2>Продажа на Allegro</h2>
+    <div class="grid">
+      <div><label>Способ доставки</label><select id="deliveryMethod"></select></div>
+      <div><label>Абонемент</label>
+        <select id="allegroSubscription">
+          <option value="none">Без абонемента</option>
+          <option value="podstawowy">Podstawowy 49 zł</option>
+          <option value="profesjonalny">Profesjonalny 199 zł</option>
+        </select>
+      </div>
+      <div><label>Продаж в месяц (план)</label><input id="monthlySales" type="number" step="1"></div>
+      <div><label>Порог маржи для вердикта, %</label><input id="targetMargin" type="number" step="1"></div>
+    </div>
+    <div class="check"><input id="useAllegroSmart" type="checkbox"><label for="useAllegroSmart">Товар в Allegro Smart!</label></div>
+  </section>
+
+  <section>
+    <h2>Расходы на единицу</h2>
+    <div class="grid">
+      <div><label>Буфер на непредвиденное, %</label><input id="bufferPercent" type="number" step="1"></div>
+      <div><label>Реклама, % от netto</label><input id="advertisingPercent" type="number" step="1"></div>
+      <div><label>Возвраты, %</label><input id="returnRate" type="number" step="1"></div>
+      <div><label>Упаковка, zł</label><input id="packaging" type="number" step="0.1"></div>
+      <div><label>Склад, zł</label><input id="storage" type="number" step="0.1"></div>
+      <div><label>Фикс. расходы в месяц, zł</label><input id="fixedMonthly" type="number" step="50"></div>
+    </div>
+    <div class="note">
+      Буфер закрывает брак, инспекцию, страховку и мелкие сборы одной цифрой —
+      вместо четырёх полей, которые всё равно вводятся наугад.
+    </div>
+  </section>
+
+  <div class="bar">
+    <button id="save">Сохранить</button>
+    <span class="saved" id="saved">Сохранено</span>
+  </div>
+</div>
+<script src="engine.js"></script>
+<script src="config.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

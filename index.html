@@ -16,6 +16,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
   
+  <!-- Движок расчётов: единственный источник правды, общий с extension/ -->
+  <script src="extension/engine.js"></script>
+
   <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js" crossorigin></script>
@@ -541,73 +544,21 @@ const AllegroCalculator = () => {
   useEffect(() => { saveToStorage('sales', sales); }, [sales, saveToStorage]);
 
   // === REFERENCE DATA ===
-  const customsDuties = {
-    '9503': { name: 'Zabawki (Игрушки)', rate: 0 },
-    '9504': { name: 'Gry (Игры)', rate: 0 },
-    '6402': { name: 'Obuwie (Обувь)', rate: 17 },
-    '6110': { name: 'Odzież dziana', rate: 12 },
-    '6204': { name: 'Odzież damska', rate: 12 },
-    '8471': { name: 'Komputery', rate: 0 },
-    '8517': { name: 'Telefony', rate: 0 },
-    '4202': { name: 'Torby (Сумки)', rate: 9.7 },
-  };
+  const customsDuties = PnLEngine.CUSTOMS_DUTIES;
 
   // Prowizje Allegro (grudzień 2025) - stawki netto
   // Od 3 marca 2025 uproszczono system: tylko prowizja od sprzedaży
-  const allegroCommissions = {
-    'zabawki': { name: 'Zabawki', rate: 11.5, max: null },
-    'zabawki_lego': { name: 'LEGO', rate: 5, max: null },
-    'zabawki_klocki': { name: 'Klocki', rate: 8, max: null },
-    'zabawki_lalki': { name: 'Lalki i akcesoria', rate: 9, max: null },
-    'elektronika': { name: 'Elektronika', rate: 8, max: 250 },
-    'elektronika_laptopy': { name: 'Laptopy/Komputery', rate: 2.5, max: null },
-    'elektronika_telefony': { name: 'Smartfony', rate: 4.5, max: null },
-    'odziez': { name: 'Odzież', rate: 12, max: null },
-    'dom_ogrod': { name: 'Dom i Ogród', rate: 9, max: 250 },
-    'sport': { name: 'Sport', rate: 10, max: 250 },
-    'supermarket': { name: 'Supermarket', rate: 10.5, max: null },
-    'supermarket_karmy': { name: 'Karmy dla zwierząt', rate: 6, max: null },
-    'zdrowie': { name: 'Zdrowie', rate: 10.5, max: null },
-    'zdrowie_leki': { name: 'Leki bez recepty', rate: 1, max: null },
-    'motoryzacja': { name: 'Motoryzacja', rate: 7, max: 50 },
-    'inne': { name: 'Inne/Pozostałe', rate: 17, max: null },
-  };
+  const allegroCommissions = PnLEngine.ALLEGRO_COMMISSIONS;
 
   // Allegro Smart! dopłaty dla sprzedawców (od marca 2025)
   // Zależne od wartości zamówienia i metody dostawy
-  const getSmartPrice = useCallback((salePrice, deliveryMethod) => {
-    const tiers = {
-      paczkomat: [
-        { maxPrice: Infinity, cost: 3.99 }, // Flat rate 2025
-      ],
-      one_box: [
-        { maxPrice: Infinity, cost: 0.99 },
-      ],
-      one_punkt: [
-        { maxPrice: Infinity, cost: 2.49 },
-      ],
-      minikurier: [
-        { maxPrice: Infinity, cost: 9.99 }, // Flat rate 2025
-      ],
-      kurier: [
-        { maxPrice: Infinity, cost: 9.99 }, // Flat rate 2025
-      ],
-      kurier_dpd: [
-        { maxPrice: Infinity, cost: 11.49 }, // Flat rate 2025
-      ],
-    };
-    const methodTiers = tiers[deliveryMethod] || tiers.paczkomat;
-    const tier = methodTiers.find(t => salePrice <= t.maxPrice);
-    return tier ? tier.cost : methodTiers[methodTiers.length - 1].cost;
-  }, []);
+  const getSmartPrice = useCallback(
+    (salePrice, deliveryMethod) => PnLEngine.getSmartPrice(salePrice, deliveryMethod),
+    []
+  );
 
-  // Koszty dostawy poza Smart! (brutto, listopad 2025)
-  const deliveryCosts = {
-    paczkomat: { name: 'Paczkomat InPost', cost: 10.95, maxWeight: 25 },
-    minikurier: { name: 'MiniKurier24', cost: 12.99, maxWeight: 10 },
-    kurier: { name: 'Kurier InPost', cost: 14.99, maxWeight: 30 },
-    kurier_dpd: { name: 'Kurier DPD/UPS', cost: 15.99, maxWeight: 30 },
-  };
+  // Koszty dostawy poza Smart! (brutto) — таблица в engine.js
+  const deliveryCosts = PnLEngine.DELIVERY_COSTS;
 
   // ZUS 2025 (aktualne stawki)
   // Zdrowotna zależy od formy opodatkowania:
@@ -615,378 +566,39 @@ const AllegroCalculator = () => {
   // - Liniowy: 4.9% od dochodu (min 314.96 zł)
   // - Ryczałt: zryczałtowana kwota zależna od przychodu rocznego
   // Od lutego 2025: baza = 75% minimalnej płacy (4666 × 0.75 = 3499.50), składka = 9% × 3499.50 = 314.96
-  const MIN_HEALTH = 314.96; // 9% × 75% × 4666 zł (luty 2025 - styczeń 2026)
+  // 2026: правило «75% минималки» истекло, база = 100% минималки (4806 zł) → 432,54 zł
+  const MIN_HEALTH = PnLEngine.MIN_HEALTH;
   
   // Składki społeczne (bez zdrowotnej) - 2025
-  const zusSocialRates = {
-    ulga: { name: 'Ulga na start (1-6 мес)', social: 0 },              // tylko zdrowotna
-    preferencyjny: { name: 'Preferencyjny (7-30 мес)', social: 442.90 }, // 30% × 4666 × 31.76%
-    maly: { name: 'Mały ZUS Plus (do 36 mies)', social: 600 },          // 442.90 - 1773.96, усреднённо
-    duzy: { name: 'Duży ZUS (с 31 мес)', social: 1773.96 },             // pełny ZUS 2025
-  };
+  const zusSocialRates = PnLEngine.ZUS_SOCIAL_RATES;
   
   // Składka zdrowotna dla Ryczałt (od rocznego przychodu)
-  const ryczaltHealthRates = {
-    '60k': 461.66,    // przychód do 60 000 zł
-    '300k': 769.43,   // przychód 60 000 - 300 000 zł
-    '300k+': 1384.97, // przychód powyżej 300 000 zł
-  };
+  const ryczaltHealthRates = PnLEngine.RYCZALT_HEALTH_RATES;
 
   // Abonamenty Allegro (od marca 2025 nie ma opłaty transakcyjnej 1zł)
-  const subscriptionCosts = {
-    none: { name: 'Bez abonamentu', monthly: 0 },
-    podstawowy: { name: 'Podstawowy (49zł)', monthly: 49 },
-    profesjonalny: { name: 'Profesjonalny (199zł)', monthly: 199 },
-  };
+  const subscriptionCosts = PnLEngine.SUBSCRIPTION_COSTS;
 
   // === PARCEL SIZE ===
-  const suggestedParcelSize = useMemo(() => {
-    const dims = [purchase.length, purchase.width, purchase.height].sort((a, b) => a - b);
-    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 8) return 'A';
-    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 19) return 'B';
-    if (dims[2] <= 64 && dims[1] <= 38 && dims[0] <= 41) return 'C';
-    return 'OVERSIZE';
-  }, [purchase.length, purchase.width, purchase.height]);
+  const suggestedParcelSize = useMemo(
+    () => PnLEngine.suggestParcelSize(purchase.length, purchase.width, purchase.height),
+    [purchase.length, purchase.width, purchase.height]
+  );
 
   // === EMPLOYEES CALCULATION ===
-  const employeesCost = useMemo(() => {
-    // ZUS работодателя ~20% (приближение)
-    // Реальная ставка ~19.5-22%: emerytalne 9.76% + rentowe 6.5% + wypadkowe 1.67% + FP 2.45% + FGŚP 0.1%
-    const ZUS_EMPLOYER_RATE = 0.20;
-    
-    let totalSalaries = employees.count * employees.avgSalaryBrutto;
-    let totalZus = totalSalaries * ZUS_EMPLOYER_RATE;
-    
-    // Владелец на зарплате (для Sp. z o.o.)
-    if (business.businessForm === 'SpZoo' && employees.ownerOnPayroll) {
-      totalSalaries += employees.ownerSalaryBrutto;
-      totalZus += employees.ownerSalaryBrutto * ZUS_EMPLOYER_RATE;
-    }
-    
-    return {
-      salaries: totalSalaries,
-      zusEmployer: totalZus,
-      total: totalSalaries + totalZus,
-      headcount: employees.count + (business.businessForm === 'SpZoo' && employees.ownerOnPayroll ? 1 : 0),
-    };
-  }, [employees, business.businessForm]);
+  const employeesCost = useMemo(
+    () => PnLEngine.calcEmployeesCost(employees, business.businessForm),
+    [employees, business.businessForm]
+  );
 
   // === MAIN CALCULATIONS ===
-  const calculations = useMemo(() => {
-    const purchaseRate = exchangeRates[business.currency] || 1;
-    const deliveryRate = exchangeRates[purchase.deliveryCurrency] || 1;
-    const isNonEU = business.importRegion.startsWith('nonEU');
-    
-    // === ЗАКУПКА ===
-    let purchaseNetto, inputVatAmount;
-    if (isNonEU) {
-      // Non-EU: цена всегда netto (без VAT)
-      purchaseNetto = purchase.unitPrice;
-      inputVatAmount = 0;
-    } else {
-      // EU/PL: зависит от чекбокса
-      if (purchase.priceWithVat) {
-        // Цена brutto → вычисляем netto
-        purchaseNetto = purchase.unitPrice / 1.23;
-        inputVatAmount = purchase.unitPrice - purchaseNetto;
-      } else {
-        // Цена netto
-        purchaseNetto = purchase.unitPrice;
-        inputVatAmount = purchaseNetto * 0.23;
-      }
-    }
-    
-    const purchaseNettoPLN = purchaseNetto * purchaseRate;
-    const inputVatPLN = inputVatAmount * purchaseRate;
-    
-    // === ДОСТАВКА ПАРТИИ ===
-    const batchDeliveryPLN = purchase.batchDelivery * deliveryRate;
-    const deliveryPerUnit = batchDeliveryPLN / purchase.batchSize;
-    
-    // === ТАМОЖНЯ ===
-    const cifValue = purchaseNettoPLN + deliveryPerUnit;
-    const dutyRate = isNonEU ? (customsDuties[purchase.hsCode]?.rate || 0) / 100 : 0;
-    const dutyAmount = cifValue * dutyRate;
-    const importVatBase = cifValue + dutyAmount;
-    const importVatAmount = isNonEU ? importVatBase * 0.23 : 0;
-    const brokerPerUnit = isNonEU ? purchase.brokerFee / purchase.batchSize : 0;
-    
-    // === СЕБЕСТОИМОСТЬ ===
-    const effectiveImportVat = business.isVatPayer ? 0 : importVatAmount;
-    const effectiveInputVat = business.isVatPayer ? 0 : inputVatPLN;
-    
-    const costPurchase = purchaseNettoPLN + effectiveInputVat;
-    const costLogistics = deliveryPerUnit + brokerPerUnit;
-    const costDuty = dutyAmount + effectiveImportVat;
-    const costPackaging = costs.packaging + costs.storage + costs.fulfillment;
-    const costPerUnit = costPurchase + costLogistics + costDuty + costPackaging;
-    
-    // === ПРОДАЖА ===
-    const salePriceBrutto = sales.salePrice;
-    const outputVat = business.isVatPayer ? salePriceBrutto * 23 / 123 : 0;
-    const salePriceNetto = salePriceBrutto - outputVat;
-    
-    // === ALLEGRO ===
-    const commission = allegroCommissions[allegro.category] || allegroCommissions['inne'];
-    let allegroFeeNetto = Math.max(salePriceBrutto * (commission.rate / 100), 0.25);
-    if (commission.max && allegroFeeNetto > commission.max) allegroFeeNetto = commission.max;
-    const allegroFeeVat = allegroFeeNetto * 0.23;
-    const allegroFeeEffective = business.isVatPayer ? allegroFeeNetto : (allegroFeeNetto + allegroFeeVat);
-    
-    // === ALLEGRO PAY (от марта 2025 — бесплатно для продавцов) ===
-    const allegroPayFeeNetto = 0;
-    const allegroPayFeeVat = 0;
-    const allegroPayFeeEffective = 0;
-    
-    // === АБОНЕМЕНТ (от марта 2025 — нет opłaty transakcyjnej 1zł) ===
-    const subscription = subscriptionCosts[allegro.allegroSubscription];
-    const subscriptionPerUnit = subscription.monthly / sales.monthlySales;
-    const allegroTotal = allegroFeeEffective + subscriptionPerUnit;
-    
-    // === ДОСТАВКА ПОКУПАТЕЛЮ ===
-    const deliveryCostNetto = allegro.useAllegroSmart 
-      ? getSmartPrice(salePriceBrutto, allegro.deliveryMethod)
-      : deliveryCosts[allegro.deliveryMethod].cost;
-    const deliveryCostVat = deliveryCostNetto * 0.23;
-    const deliveryCostEffective = business.isVatPayer ? deliveryCostNetto : (deliveryCostNetto + deliveryCostVat);
-    
-    // === РЕКЛАМА ===
-    const advertisingCost = costs.advertisingType === 'fixed' 
-      ? costs.advertisingFixed 
-      : salePriceNetto * (costs.advertisingPercent / 100);
-    
-    // === ВОЗВРАТЫ ===
-    const returnCost = (costPerUnit + deliveryCostEffective * 2) * (costs.returnRate / 100);
-    const logisticsToCustomer = deliveryCostEffective + returnCost;
-    
-    // === ПРИБЫЛЬ ОПЕРАЦИОННАЯ (юнит, без фикс. расходов) ===
-    const profitOperational = salePriceNetto - costPerUnit - allegroTotal - logisticsToCustomer - advertisingCost;
-    
-    // === ZUS ВЛАДЕЛЬЦА (только JDG) ===
-    // Składka społeczna (фиксированная в зависимости от типа ZUS)
-    // Migrate old 'pelny' to 'duzy'
-    const zusType = business.zusType === 'pelny' ? 'duzy' : business.zusType;
-    const zusSocial = business.businessForm === 'JDG' ? (zusSocialRates[zusType]?.social || 0) : 0;
-    
-    // Składka zdrowotna (зависит от формы налогообложения и дохода)
-    // Сначала считаем предварительную прибыль до ZUS для расчёта zdrowotnej
-    const monthlyProfitPreZus = profitOperational * sales.monthlySales - employeesCost.total - costs.fixedMonthly - zusSocial;
-    
-    let zusHealth = 0;
-    if (business.businessForm === 'JDG') {
-      if (business.taxRegime === 'ryczalt') {
-        // Ryczałt: фиксированные ставки по порогам годового przychodu
-        zusHealth = ryczaltHealthRates[business.ryczaltRevenueThreshold] || 461.66;
-      } else if (business.taxRegime === 'liniowy') {
-        // Liniowy: 4.9% od dochodu, min 314.96 zł
-        zusHealth = Math.max(Math.max(0, monthlyProfitPreZus) * 0.049, MIN_HEALTH);
-      } else {
-        // Skala: 9% od dochodu, min 314.96 zł
-        zusHealth = Math.max(Math.max(0, monthlyProfitPreZus) * 0.09, MIN_HEALTH);
-      }
-    }
-    
-    const zusOwnerTotal = zusSocial + zusHealth;
-    
-    // === ФИКСИРОВАННЫЕ РАСХОДЫ (МЕСЯЦ) ===
-    const fixedZusOwner = business.businessForm === 'JDG' ? zusOwnerTotal : 0;
-    const fixedEmployees = employeesCost.total;
-    const fixedOther = costs.fixedMonthly;
-    const fixedTotal = fixedZusOwner + fixedEmployees + fixedOther;
-    const fixedPerUnit = fixedTotal / sales.monthlySales;
-    
-    // === ПРИБЫЛЬ ДО НАЛОГОВ ===
-    const profitBeforeTax = profitOperational - fixedPerUnit;
-    const monthlyProfitBeforeTax = profitBeforeTax * sales.monthlySales;
-    
-    // === НАЛОГ ===
-    // Лимит вычета zdrowotna для Liniowy: 12 900 zł/год = 1075 zł/месяц
-    const HEALTH_DEDUCTION_LIMIT_MONTHLY = 1075;
-    
-    let incomeTax = 0;
-    let taxDescription = '';
-    let effectiveTaxRate = 0;
-    
-    if (business.businessForm === 'JDG') {
-      // zusHealth уже вычтена из profitBeforeTax через fixedZusOwner
-      // Для корректировки базы нужно знать zusHealth per unit
-      const zusHealthPerUnit = zusHealth / sales.monthlySales;
-      
-      switch (business.taxRegime) {
-        case 'ryczalt': {
-          // Ryczałt 3% od przychodu (nie od dochodu!)
-          // Dla VAT-owców: przychód netto, dla nie-VAT-owców: przychód brutto
-          // Można odliczyć: społeczne + 50% zdrowotnej
-          const przychodRyczalt = business.isVatPayer ? salePriceNetto : salePriceBrutto;
-          const monthlyPrzychod = przychodRyczalt * sales.monthlySales;
-          const deductionRyczalt = zusSocial + (zusHealth * 0.5); // społeczne + 50% zdrowotnej
-          const baseRyczalt = Math.max(0, monthlyPrzychod - deductionRyczalt);
-          incomeTax = (baseRyczalt * 0.03) / sales.monthlySales; // per unit
-          taxDescription = 'Ryczałt 3%';
-          effectiveTaxRate = 3;
-          break;
-        }
-        case 'liniowy': {
-          // Liniowy 19% od dochodu
-          // Można odliczyć: społeczne + zdrowotną (do limitu 1075 zł/mies)
-          // profitBeforeTax już zawiera odliczenie całej zdrowotnej
-          // Korygujemy: dodajemy z powrotem nieodliczalną część (excessHealth)
-          const healthDeductible = Math.min(zusHealth, HEALTH_DEDUCTION_LIMIT_MONTHLY);
-          const excessHealth = zusHealth - healthDeductible; // ta część NIE jest odliczalna
-          const taxBaseAdjustment = excessHealth / sales.monthlySales; // per unit
-          const adjustedProfitBeforeTax = profitBeforeTax + taxBaseAdjustment; // ПЛЮС: возвращаем неотчисляемую часть
-          incomeTax = Math.max(0, adjustedProfitBeforeTax * 0.19);
-          taxDescription = 'Liniowy 19%';
-          effectiveTaxRate = 19;
-          break;
-        }
-        case 'skala': {
-          // Skala: NIE można odliczyć zdrowotnej od dochodu (Polski Ład)
-          // profitBeforeTax już zawiera odliczenie zdrowotnej - korygujemy
-          // Dodajemy całą zdrowotną z powrotem do bazy
-          const skalaTaxBase = profitBeforeTax + zusHealthPerUnit;
-          const monthlySkalaBase = skalaTaxBase * sales.monthlySales;
-          
-          // Расчёт Skala с учётом kwota wolna и прогрессии
-          const KWOTA_WOLNA = 30000;
-          const THRESHOLD = 120000;
-          const yearlyProfit = monthlySkalaBase * 12;
-          
-          // Расчёт эффективной ставки на основе годового прогноза
-          let yearlyTax = 0;
-          if (yearlyProfit <= KWOTA_WOLNA) {
-            yearlyTax = 0;
-            effectiveTaxRate = 0;
-            taxDescription = 'Skala 0%';
-          } else if (yearlyProfit <= THRESHOLD) {
-            yearlyTax = (yearlyProfit - KWOTA_WOLNA) * 0.12;
-            effectiveTaxRate = yearlyProfit > 0 ? (yearlyTax / yearlyProfit) * 100 : 0;
-            taxDescription = `Skala ~${effectiveTaxRate.toFixed(0)}%`;
-          } else {
-            yearlyTax = (THRESHOLD - KWOTA_WOLNA) * 0.12 + (yearlyProfit - THRESHOLD) * 0.32;
-            effectiveTaxRate = yearlyProfit > 0 ? (yearlyTax / yearlyProfit) * 100 : 0;
-            taxDescription = `Skala ~${effectiveTaxRate.toFixed(0)}%`;
-          }
-          
-          // Применяем эффективную ставку к скорректированной базе
-          incomeTax = Math.max(0, skalaTaxBase * (effectiveTaxRate / 100));
-          break;
-        }
-        default: break;
-      }
-    } else {
-      const citRate = parseInt(business.citRate) / 100;
-      incomeTax = Math.max(0, profitBeforeTax * citRate);
-      taxDescription = `CIT ${business.citRate}%`;
-      effectiveTaxRate = parseInt(business.citRate);
-    }
-    
-    // === ПОСЛЕ НАЛОГОВ ===
-    const profitAfterTax = profitBeforeTax - incomeTax;
-    
-    // === ДИВИДЕНДЫ ===
-    const dividendTax = business.businessForm === 'SpZoo' ? Math.max(0, profitAfterTax * 0.19) : 0;
-    
-    // === НА РУКИ ===
-    const profitNet = profitAfterTax - dividendTax;
-    
-    // === VAT ===
-    let vatToPay = 0;
-    if (business.isVatPayer) {
-      // VAT от расходов (если с VAT, то brutto, вычисляем VAT)
-      const packagingVat = (costs.packagingWithVat !== false && costs.packaging > 0) ? costs.packaging * 23 / 123 : 0;
-      const storageVat = (costs.storageWithVat !== false && costs.storage > 0) ? costs.storage * 23 / 123 : 0;
-      const fulfillmentVat = (costs.fulfillmentWithVat !== false && costs.fulfillment > 0) ? costs.fulfillment * 23 / 123 : 0;
-      // Реклама: для % от netto используем * 0.23, для fixed (brutto) используем * 23/123
-      const advertisingVatAmount = (costs.advertisingWithVat !== false && advertisingCost > 0) 
-        ? (costs.advertisingType === 'percent' ? advertisingCost * 0.23 : advertisingCost * 23 / 123) 
-        : 0;
-      const fixedVat = (costs.fixedWithVat === true && costs.fixedMonthly > 0) ? (costs.fixedMonthly / sales.monthlySales) * 23 / 123 : 0;
-      
-      const costsVat = packagingVat + storageVat + fulfillmentVat + advertisingVatAmount + fixedVat;
-      
-      const vatInput = isNonEU 
-        ? importVatAmount + allegroFeeVat + allegroPayFeeVat + deliveryCostVat + costsVat
-        : inputVatPLN + allegroFeeVat + allegroPayFeeVat + deliveryCostVat + costsVat;
-      vatToPay = outputVat - vatInput;
-    }
-    
-    // === KPI ===
-    const marginPercent = salePriceNetto > 0 ? (profitNet / salePriceNetto * 100) : 0;
-    const markup = costPerUnit > 0 ? ((salePriceNetto - costPerUnit) / costPerUnit * 100) : 0;
-    const roi = costPerUnit > 0 ? (profitNet / costPerUnit * 100) : 0;
-    
-    // === БЕЗУБЫТОЧНОСТЬ (исправленная) ===
-    let breakEvenUnits;
-    if (business.taxRegime === 'ryczalt' && business.businessForm === 'JDG') {
-      // Ryczałt: база = brutto для nie-vatowca, netto для vatowca
-      const ryczaltBase = business.isVatPayer ? salePriceNetto : salePriceBrutto;
-      const marginAfterRyczalt = profitOperational - (ryczaltBase * 0.03);
-      breakEvenUnits = marginAfterRyczalt > 0 ? Math.ceil(fixedTotal / marginAfterRyczalt) : Infinity;
-    } else {
-      breakEvenUnits = profitOperational > 0 ? Math.ceil(fixedTotal / profitOperational) : Infinity;
-    }
-    
-    // === МЕСЯЧНЫЕ ИТОГИ ===
-    const monthly = {
-      revenueBrutto: salePriceBrutto * sales.monthlySales,
-      outputVat: outputVat * sales.monthlySales,
-      revenueNetto: salePriceNetto * sales.monthlySales,
-      
-      costPurchase: costPurchase * sales.monthlySales,
-      costLogistics: costLogistics * sales.monthlySales,
-      costDuty: costDuty * sales.monthlySales,
-      costPackaging: costPackaging * sales.monthlySales,
-      costTotal: costPerUnit * sales.monthlySales,
-      
-      allegroFee: allegroFeeEffective * sales.monthlySales,
-      subscriptionFee: subscription.monthly,
-      allegroTotal: allegroTotal * sales.monthlySales,
-      
-      deliveryCost: deliveryCostEffective * sales.monthlySales,
-      returnCost: returnCost * sales.monthlySales,
-      logisticsTotal: logisticsToCustomer * sales.monthlySales,
-      
-      advertisingCost: advertisingCost * sales.monthlySales,
-      
-      profitOperational: profitOperational * sales.monthlySales,
-      
-      fixedZusOwner,
-      zusSocial: business.businessForm === 'JDG' ? zusSocial : 0,
-      zusHealth: business.businessForm === 'JDG' ? zusHealth : 0,
-      fixedEmployees,
-      fixedOther,
-      fixedTotal,
-      
-      profitBeforeTax: monthlyProfitBeforeTax,
-      incomeTax: incomeTax * sales.monthlySales,
-      profitAfterTax: profitAfterTax * sales.monthlySales,
-      dividendTax: dividendTax * sales.monthlySales,
-      profitNet: profitNet * sales.monthlySales,
-      vatToPay: vatToPay * sales.monthlySales,
-    };
-    
-    return {
-      // Unit
-      purchaseNettoPLN, inputVatPLN, deliveryPerUnit, dutyAmount, importVatAmount, brokerPerUnit,
-      costPerUnit, costPurchase, costLogistics, costDuty, costPackaging,
-      salePriceBrutto, salePriceNetto, outputVat,
-      allegroFeeEffective, allegroFeeNetto,
-      subscriptionPerUnit, allegroTotal,
-      deliveryCostEffective, deliveryCostNetto, returnCost, logisticsToCustomer,
-      advertisingCost,
-      profitOperational,
-      zusOwnerTotal, zusSocial, zusHealth, fixedTotal, fixedPerUnit,
-      profitBeforeTax, incomeTax, taxDescription, effectiveTaxRate,
-      profitAfterTax, dividendTax, profitNet,
-      vatToPay,
-      marginPercent, markup, roi, breakEvenUnits,
-      monthly,
-      allegroFeePercent: commission.rate,
-      dutyRatePercent: dutyRate * 100,
-      isNonEU,
-    };
-  }, [business, purchase, allegro, sales, costs, employees, employeesCost, exchangeRates, getSmartPrice]);
+  // Весь расчёт живёт в engine.js — тот же движок использует extension/.
+  // Менять формулы ТОЛЬКО там, иначе калькулятор и панель разъедутся.
+  const calculations = useMemo(
+    () => PnLEngine.calculate({
+      business, purchase, allegro, sales, costs, employees, exchangeRates, employeesCost,
+    }),
+    [business, purchase, allegro, sales, costs, employees, employeesCost, exchangeRates]
+  );
 
   // === TAX COMPARISON ===
   const taxComparison = useMemo(() => {
@@ -1002,12 +614,12 @@ const AllegroCalculator = () => {
     const zusTypeSelected = business.zusType === 'pelny' ? 'duzy' : business.zusType;
     const zusSocialSelected = zusSocialRates[zusTypeSelected]?.social || 0;
     
-    // Лимит вычета zdrowotna для Liniowy: 12 900 zł/год = 1075 zł/месяц
-    const HEALTH_DEDUCTION_LIMIT = 1075;
-    
+    // Лимит вычета zdrowotna для Liniowy: 2026 — 14 100 zł/год = 1175 zł/месяц
+    const HEALTH_DEDUCTION_LIMIT = PnLEngine.HEALTH_DEDUCTION_LIMIT_MONTHLY;
+
     // Skala calculations with kwota wolna
-    const KWOTA_WOLNA = 30000;
-    const THRESHOLD = 120000;
+    const KWOTA_WOLNA = PnLEngine.KWOTA_WOLNA;
+    const THRESHOLD = PnLEngine.SKALA_THRESHOLD;
     
     // Прибыль после składek społecznych для расчёта zdrowotnej
     const profitAfterSocial = Math.max(0, monthlyProfitBase - zusSocialSelected);
